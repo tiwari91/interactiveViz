@@ -53,7 +53,7 @@ export function createCharts(el, data, store, profile = () => null) {
 		{ key: "storage", title: "Statewide storage, million AF", values: () => data.totals.map((t) => t.storage / 1e6), fmt: (v) => d3.format(".1f")(v) },
 		{ key: "avg", title: "% of historical average", ref: 1, values: () => data.totals.map((t) => t.ofAvg), fmt: fmtPct },
 		{ key: "reservoir", title: "", values: (r) => r.series.map((v) => (v === null ? null : v / 1e6)), fmt: (v) => d3.format(".2f")(v), cap: true },
-		{ key: "snow", title: "Snowpack, % of Apr 1 average", ref: 100, values: () => data.snow.statewide, fmt: (v) => `${Math.round(v)}%` },
+		{ key: "snow", title: "Snowpack, % of Apr 1 avg", ref: 100, values: () => data.snow.statewide, fmt: (v) => `${Math.round(v)}%` },
 	];
 	const parts = specs.map((s) => ({ s, ...chart(el.querySelector(`[data-chart="${s.key}"]`), s.title) }));
 	const pick = () => data.byId.get(store.get().selected) || largest;
@@ -92,6 +92,11 @@ export function createCharts(el, data, store, profile = () => null) {
 		const def = (v) => v !== null && v !== undefined;
 		const line = d3.line().defined(def).x((_, i) => x(data.dates[i])).y((v) => y(v));
 		p.svg.append("path").attr("class", "chart-line").attr("d", line(vals));
+		// Snow melts every summer, so the April 1 readings (the yearly peak the average is based on) get a dot each.
+		if (p.s.key === "snow") {
+			p.svg.append("g").attr("class", "chart-apr").selectAll("circle").data(vals.map((v, i) => [ v, i ]).filter(([ v, i ]) => def(v) && data.dates[i].getMonth() === 3))
+				.join("circle").attr("r", 2.2).attr("cx", ([ , i ]) => x(data.dates[i])).attr("cy", ([ v ]) => y(v));
+		}
 		p.svg.attr("data-points", vals.filter(def).length);
 		p.marker = p.svg.append("g").attr("class", "chart-marker");
 		p.marker.append("line").attr("y1", 2).attr("y2", h - 16);
@@ -142,6 +147,16 @@ export function createCharts(el, data, store, profile = () => null) {
 		p.marker.select("circle").attr("cy", v === null || v === undefined ? -99 : p.y(v));
 		p.valEl.textContent = v === null || v === undefined ? "—" : `${p.s.fmt(v)} · ${fmtMonth(data.dates[i])}`;
 		p.valEl.title = fmtMonthLong(data.dates[i]);
+		// Outside the snow season a near-zero reading is normal; show the season's April 1 peak beside it.
+		if (p.s.key === "snow" && data.dates[i].getMonth() > 4) {
+			let a = i;
+			while (a >= 0 && data.dates[a].getMonth() !== 3) a--;
+			const av = a >= 0 ? p.vals[a] : null;
+			if (av !== null && av !== undefined) {
+				p.valEl.textContent += ` · Apr 1: ${p.s.fmt(av)}`;
+				p.valEl.title = `${fmtMonthLong(data.dates[i])}. Snow melts by summer; the April 1 reading that year was ${p.s.fmt(av)} of average.`;
+			}
+		}
 	}
 
 	store.subscribe((s, changed) => {

@@ -2,7 +2,7 @@
 //   CHROME_BIN=/path/to/chrome-headless-shell node tests/check.mjs
 //   PLAYWRIGHT_FROM (or PW_REQUIRE)=/path/to/package.json picks the playwright install.
 //   CHROME_ARGS replaces the default GL flags (Metal on a Mac, SwiftShader elsewhere).
-//   ONLY=zoom | layers | drought runs one group of checks.
+//   ONLY=zoom | layers | drought | firstvisit runs one group of checks.
 // Serves the repo on a free port, runs the checks, saves screenshots to tests/screenshots/.
 // Every expected count comes from the data files, never a hard-coded number.
 import { createRequire } from "module";
@@ -38,7 +38,7 @@ function check(name, ok, detail = "") {
 	console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
 }
 
-async function openPage(browser, base, { phone = false, scheme = "light", query = "", noWebGL = false, reducedMotion = "no-preference" } = {}) {
+async function openPage(browser, base, { phone = false, scheme = "light", query = "", noWebGL = false, reducedMotion = "no-preference", welcome = false } = {}) {
 	const ctx = await browser.newContext({ ...(phone ? devices["iPhone 12"] : { viewport: { width: 1440, height: 1000 } }), colorScheme: scheme, reducedMotion });
 	const page = await ctx.newPage();
 	if (noWebGL) {
@@ -49,6 +49,8 @@ async function openPage(browser, base, { phone = false, scheme = "light", query 
 			};
 		});
 	}
+	// The first-visit card would sit over the map in every fresh context; only its own check shows it.
+	if (!welcome) await page.addInitScript(() => { try { localStorage.setItem("cdi-welcome-seen", "1"); } catch (e) { /* no storage */ } });
 	const errors = [];
 	page.on("console", (m) => m.type() === "error" && errors.push(`${m.text()} @ ${query || "/"} ${m.location().url?.replace(base, "")}:${m.location().lineNumber}`));
 	page.on("pageerror", (e) => errors.push(e.message));
@@ -58,6 +60,10 @@ async function openPage(browser, base, { phone = false, scheme = "light", query 
 	return { ctx, page, errors };
 }
 
+// The less-used dock buttons sit in the "More" menu; open it before clicking one.
+const openMore = async (page) => {
+	if (await page.locator("#more-list").isHidden()) await page.locator("#more-btn").click();
+};
 const stateOf = (page) => page.evaluate(() => window.droughtViz.store.get());
 const setState = (page, patch) => page.evaluate((p) => window.droughtViz.store.set(p), patch);
 const monthIndex = async (page, m) => {
@@ -581,6 +587,52 @@ async function droughtChecks(page) {
 	await waitStill(page, 300);
 }
 
+// First visit: welcome card, the "More" menu, the stage filling the first screen, one label per drought path,
+// and the snow chart's April 1 note.
+async function firstVisitChecks(browser, base) {
+	{
+		const { ctx, page, errors } = await openPage(browser, base, { welcome: true });
+		const card = page.locator(".welcome");
+		const tracked = await page.evaluate(() => window.droughtViz.data.tracked.length);
+		const statePct = (await page.locator(".js-state-pct").innerText()).trim();
+		const text = (await card.count()) ? await card.innerText() : "";
+		check("First visit: welcome card shows, with this month's statewide figure from the data", (await card.isVisible()) && text.includes(`${tracked} tracked reservoirs`) && text.includes(statePct), text.slice(0, 120));
+		await page.locator(".welcome-explore").click();
+		check("First visit: Explore closes the card", (await card.count()) === 0);
+		await page.reload();
+		await page.waitForFunction(() => document.body.dataset.ready === "true", null, { timeout: 120000, polling: 500 });
+		check("First visit: the card stays closed after a reload", (await page.locator(".welcome").count()) === 0);
+		const moreHidden0 = await page.locator("#more-list").isHidden();
+		await page.locator("#more-btn").click();
+		const moreOpen = await page.locator("#more-list").isVisible();
+		const labels = await page.locator("#more-list button:visible").allInnerTexts();
+		await page.keyboard.press("Escape");
+		check("More menu: closed by default, opens with Copy link / Projection / Hand control, Escape closes it", moreHidden0 && moreOpen && [ "Copy link", "Projection", "Hand control" ].every((l) => labels.includes(l)) && (await page.locator("#more-list").isHidden()), labels.join(", "));
+		const box = await page.evaluate(() => {
+			const st = document.querySelector("#stage").getBoundingClientRect();
+			const tl = document.querySelector(".bottom-row").getBoundingClientRect();
+			return { stageH: Math.round(st.height), tlBottom: Math.round(tl.bottom + scrollY), vh: innerHeight, first: document.querySelector(".sidebar .panel-title").textContent.trim() };
+		});
+		check("Layout: the stage fills the first screen and the timeline stays on it", box.stageH >= 0.6 * box.vh && box.tlBottom <= box.vh, `stage ${box.stageH} px, timeline bottom ${box.tlBottom} of ${box.vh}`);
+		check("Layout: the statewide figure leads the sidebar", box.first === "Statewide this month", box.first);
+		await setState(page, { dateIndex: await monthIndex(page, "2015-09") });
+		await page.waitForTimeout(1500);
+		const stops = await page.evaluate(() => ({ dots: document.querySelectorAll(".dpath-stop.on").length, texts: document.querySelectorAll(".dpath-stop.on:not(.dot-only)").length }));
+		check("Drought path: only the newest stop keeps a date label", stops.dots > 1 && stops.texts <= 1, `${stops.dots} stops shown, ${stops.texts} with a label`);
+		await setState(page, { dateIndex: await monthIndex(page, "2014-09") });
+		const snowVal = await page.locator('[data-chart="snow"] .js-val').innerText();
+		const aprDots = await page.locator('[data-chart="snow"] .chart-apr circle').count();
+		check("Snow chart: April 1 readings dotted, and an autumn month quotes that year's April 1 figure", aprDots >= 10 && /Apr 1: \d+%/.test(snowVal), `${aprDots} dots, "${snowVal}"`);
+		check("First visit: zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
+		await ctx.close();
+	}
+	{
+		const { ctx, page } = await openPage(browser, base, { welcome: true, query: "?month=2015-03" });
+		check("First visit: no welcome card on a shared link", (await page.locator(".welcome").count()) === 0);
+		await ctx.close();
+	}
+}
+
 async function main() {
 	fs.mkdirSync(SHOTS, { recursive: true });
 	const server = await serve();
@@ -606,6 +658,10 @@ async function main() {
 			check("Zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 			return;
 		}
+		if (process.env.ONLY === "firstvisit") {
+			await firstVisitChecks(browser, base);
+			return;
+		}
 		if (process.env.ONLY === "zoom") {
 			await zoomChecks(page);
 			check("Zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
@@ -622,6 +678,7 @@ async function main() {
 		check("Top bar images all load (naturalWidth > 0)", topImgs.length > 0 && topImgs.every((i) => i.ok), topImgs.map((i) => `${i.src} ${i.ok ? "ok" : "BROKEN"}`).join(", "));
 		check("Default view is 3D",(await stateOf(page)).mode === "3d" && (await page.locator("#view-3d canvas").count()) === 1);
 		check("Loading overlay clears after 3D builds", await page.locator("#loading.done").count() === 1);
+		await firstVisitChecks(browser, base);
 		// ---------- Workspace: layers, step, key events, charts, scale bar ----------
 		{
 			const on = (n) => page.evaluate((k) => window.droughtViz.views["3d"].debug().layerOn(k), n);
@@ -1795,6 +1852,7 @@ async function main() {
 			await shot(page, "desktop-wood.png", "#map");
 
 			// Projection mode
+			await openMore(page);
 			await page.locator("#projection").click();
 			await page.keyboard.press("Shift+ArrowRight");
 			await page.keyboard.press("+");
@@ -1825,7 +1883,9 @@ async function main() {
 						window.__grant = () => res({ getTracks: () => [ { stop: () => { window.__camStops += 1; } } ] });
 					});
 				});
+				await openMore(page);
 				await page.locator("#hands").click();
+				await openMore(page);
 				await page.locator("#hands").click();
 				await page.evaluate(() => window.__grant());
 				await page.waitForTimeout(200);

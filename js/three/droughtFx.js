@@ -456,6 +456,10 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 				const y = (1 - v.y) / 2 * ch;
 				el.style.visibility = v.z > 1 ? "hidden" : "";
 				el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+				// Only the newest stop keeps its date label; earlier stops stay as dots so they do not crowd the lake names.
+				const latest = j === Math.min(p.stops.length - 1, Math.floor(prog + 1e-6));
+				el.classList.toggle("dot-only", !latest);
+				if (!latest) return;
 				// The date label takes the side that stays clear of the lake names and other stops.
 				const t = el.lastChild;
 				const tw = t.offsetWidth;

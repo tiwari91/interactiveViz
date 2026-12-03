@@ -3,6 +3,8 @@
 //   PLAYWRIGHT_FROM (or PW_REQUIRE)=/path/to/package.json picks the playwright install.
 //   CHROME_ARGS replaces the default GL flags (Metal on a Mac, SwiftShader elsewhere).
 //   ONLY=zoom | layers | drought | firstvisit runs one group of checks.
+//   SECTION=base,2d,3d-a,3d-b,motion,phone runs only those parts; node tests/run.mjs runs all parts side by side.
+//   SHOTS=all also saves the screenshot gallery (close-ups and dam angles), which no check reads.
 // Serves the repo on a free port, runs the checks, saves screenshots to tests/screenshots/.
 // Every expected count comes from the data files, never a hard-coded number.
 import { createRequire } from "module";
@@ -30,6 +32,11 @@ function serve() {
 	});
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
+
+// SECTION=base,2d,3d-a,3d-b,motion,phone runs only those parts (tests/run.mjs runs them side by side).
+const SECTIONS = process.env.SECTION ? process.env.SECTION.split(",") : null;
+const want = (s) => !SECTIONS || SECTIONS.includes(s);
+const ALL_SHOTS = process.env.SHOTS === "all";
 
 const results = [];
 const preloadWarnings = [];
@@ -647,7 +654,8 @@ async function main() {
 
 	try {
 		// ---------- Default mode and WebGL fallback ----------
-		let { ctx, page, errors } = await openPage(browser, base);
+		let ctx, page, errors;
+		if (process.env.ONLY || want("base")) ({ ctx, page, errors } = await openPage(browser, base));
 		if (process.env.ONLY === "layers") {
 			await snowChecks(page);
 			check("Zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
@@ -667,6 +675,7 @@ async function main() {
 			check("Zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 			return;
 		}
+		if (want("base")) {
 		const elevMeta = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "elevation.json"), "utf8")).grids;
 		check("Elevation grids ship in the compact encoding", Object.values(elevMeta).every((g) => g.encoding === "grad-planes-v1" && fs.statSync(path.join(ROOT, "data", g.file)).size === g.rows * g.cols * 2), Object.values(elevMeta).map((g) => `${g.file} ${g.encoding}`).join(", "));
 		const walk = (d) => fs.readdirSync(path.join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : e.name.endsWith(".js") ? [ `${d}/${e.name}` ] : []));
@@ -807,6 +816,8 @@ async function main() {
 		check("A saved 2D choice is honoured", (await stateOf(page)).mode === "2d");
 		await ctx.close();
 		allErrors.push(...errors);
+		} else if (ctx) await ctx.close();
+		if (want("2d")) {
 		({ ctx, page, errors } = await openPage(browser, base, { noWebGL: true }));
 		check("Without WebGL the page falls back to 2D", (await stateOf(page)).mode === "2d" && (await page.locator(".mode-switch button[data-mode=\"3d\"]").isDisabled()));
 		await ctx.close();
@@ -1126,6 +1137,8 @@ async function main() {
 		allErrors.push(...errors);
 		await ctx.close();
 
+		}
+		if (want("3d-a")) {
 		// ---------- Desktop 3D ----------
 		({ ctx, page, errors } = await openPage(browser, base, { query: "?mode=3d&month=2014-09" }));
 		await waitStill(page);
@@ -1359,6 +1372,13 @@ async function main() {
 		check("Bank trees grow only on vegetated ground", rip.minVeg >= 0.05, `lowest vegetation under a tree ${rip.minVeg.toFixed(2)}`);
 		const homeDist = await page.evaluate(() => { const v = window.droughtViz.views["3d"].debug(); return v.sc.camera.aspect >= 1 ? 1180 : 1700; });
 		check("Bank trees fade out well before the state overview", rip.fade[1] < homeDist / 2, `gone by ${rip.fade[1]} units; overview at ${homeDist}`);
+			allErrors.push(...errors);
+			await ctx.close();
+		}
+		if (want("3d-b")) {
+			({ ctx, page, errors } = await openPage(browser, base, { query: "?mode=3d&month=2014-09" }));
+			await waitStill(page);
+			const box = await page.locator("#view-3d").boundingBox();
 		// Wildlife round the dams (waterbirds, vultures, deer, cattle): skipped at the overview,
 		// drawn close in, never on steep ground, and waterbirds sit on the month's water.
 		{
@@ -1562,8 +1582,10 @@ async function main() {
 				}, g.id));
 			}
 			await debug3d(page, `c.setPose(${JSON.stringify(pose0)})`);
-			const badFar = far.filter((g) => g.xz > 0.1 || g.px > 4);
-			const badNear = near.filter((g) => g.xz > 0.1 || g.dy > 0.08 || g.px > 12);
+			// Pixel limits were set on a 530 px tall map; they scale with the map's height on screen.
+			const pxScale = Math.max(1, (await page.locator("#view-3d canvas").boundingBox()).height / 530);
+			const badFar = far.filter((g) => g.xz > 0.1 || g.px > 4 * pxScale);
+			const badNear = near.filter((g) => g.xz > 0.1 || g.dy > 0.08 || g.px > 12 * pxScale);
 			const worst = (a, k) => Math.max(...a.map((g) => g[k])).toFixed(2);
 			check("Every dam's river leaves from the foot of the dam, at the state view and close in (relief flattened)",
 				far.length >= 30 && near.length === far.length && badFar.length === 0 && badNear.length === 0 && near.every((g) => g.vs < 0.5 && g.z > 50),
@@ -1647,7 +1669,8 @@ async function main() {
 			[ "PNF", "2014-09", "day", "3d-pineflat-sep2014-day.png" ],
 			[ "PNF", "2014-09", "night", "3d-pineflat-sep2014-night.png" ],
 		];
-		for (const [ id, month, sky, file ] of closeUps) {
+		// The full close-up gallery is for eyes only (SHOTS=all); the moon check needs Pine Flat at night.
+		for (const [ id, month, sky, file ] of closeUps.filter((u) => ALL_SHOTS || (u[0] === "PNF" && u[2] === "night"))) {
 			await page.selectOption(".js-sky", sky);
 			await setState(page, { dateIndex: await monthIndex(page, month), selected: id });
 			await waitStill(page, 3000);
@@ -1672,7 +1695,7 @@ async function main() {
 			c.sc.camera.position.set(t[0] + Math.sin(pol) * Math.sin(az) * d, t[1] + Math.cos(pol) * d, t[2] + Math.sin(pol) * Math.cos(az) * d);
 			c.sc.controls.update();
 		}, [ daz, dpol ]);
-		for (const [ id, month, sky ] of [ [ "PNF", "2014-09", "night" ], [ "WSN", "2017-04", "day" ], [ "SHA", "2017-04", "night" ], [ "ORO", "2017-04", "day" ], [ "FOL", "2014-09", "night" ] ]) {
+		for (const [ id, month, sky ] of (ALL_SHOTS ? [ [ "PNF", "2014-09", "night" ], [ "WSN", "2017-04", "day" ], [ "SHA", "2017-04", "night" ], [ "ORO", "2017-04", "day" ], [ "FOL", "2014-09", "night" ] ] : [])) {
 			await page.selectOption(".js-sky", sky);
 			await setState(page, { dateIndex: await monthIndex(page, month), selected: id });
 			await waitStill(page, 1500);
@@ -1766,6 +1789,8 @@ async function main() {
 		allErrors.push(...errors);
 		await ctx.close();
 
+		}
+		if (want("motion")) {
 		// ---------- Reduced motion: replay cuts between stops ----------
 		({ ctx, page, errors } = await openPage(browser, base, { query: "?mode=3d", reducedMotion: "reduce" }));
 		await waitStill(page, 500);
@@ -1857,7 +1882,7 @@ async function main() {
 			await page.keyboard.press("Shift+ArrowRight");
 			await page.keyboard.press("+");
 			await page.keyboard.press("PageDown");
-			const pj = await page.evaluate(() => ({ on: window.droughtViz.projection.on, fit: window.droughtViz.projection.fit, cls: document.body.classList.contains("projecting"), month: window.droughtViz.data.months[window.droughtViz.store.get().dateIndex], dock: [ ...document.querySelectorAll(".map-dock > *") ].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.id || e.className) }));
+			const pj = await page.evaluate(() => ({ on: window.droughtViz.projection.on, fit: window.droughtViz.projection.fit, cls: document.body.classList.contains("projecting"), month: window.droughtViz.data.months[window.droughtViz.store.get().dateIndex], dock: [ ...document.querySelectorAll(".map-dock button") ].filter((e) => e.offsetParent !== null && getComputedStyle(e).display !== "none").map((e) => e.id || e.className) }));
 			check("Projection: map only, keys move and size it, PageDown steps the month", pj.on && pj.cls && pj.fit.x === 20 && pj.fit.s > 1 && pj.month === "2017-08" && pj.dock.join() === "projection", JSON.stringify(pj));
 			await shot(page, "desktop-projection.png");
 			await page.keyboard.press("0");
@@ -1926,6 +1951,8 @@ async function main() {
 			await ctx.close();
 		}
 
+		}
+		if (want("phone")) {
 		// ---------- iPhone 12 ----------
 		for (const scheme of [ "light", "dark" ]) {
 			for (const mode of [ "2d", "3d" ]) {
@@ -1991,6 +2018,7 @@ async function main() {
 			}
 		}
 
+		}
 		check("No preload warnings (each preload is used, with matching credentials)", preloadWarnings.length === 0, preloadWarnings.slice(0, 2).join(" | "));
 		check("Zero console errors", allErrors.length === 0, allErrors.slice(0, 3).join(" | "));
 	} finally {

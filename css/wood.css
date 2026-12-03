@@ -84,9 +84,12 @@ body.projecting .stage {
 	background: #000 !important;
 }
 body.projecting .view { transform: translate(var(--pj-x, 0), var(--pj-y, 0)) scale(var(--pj-s, 1)) rotate(var(--pj-r, 0deg)); transform-origin: 50% 50%; }
-body.projecting .map-dock > :not(#projection),
+body.projecting .map-dock > :not(#projection):not(.more-menu),
+body.projecting .more-btn, body.projecting .more-list > :not(#projection),
 body.projecting .stage-hint, body.projecting .tooltip, body.projecting .detail-card,
 body.projecting .wood-caption, body.projecting .wood-strip, body.projecting .hands-panel { display: none !important; }
+/* Projection sits in the More menu: in projection mode only it stays, as a plain button. */
+body.projecting .more-list, body.projecting .more-list[hidden] { display: flex !important; position: static; min-width: 0; padding: 0; background: none; border: 0; box-shadow: none; }
 body.projecting #projection { opacity: 0.25; }
 body.projecting #projection:hover, body.projecting #projection:focus-visible { opacity: 1; }
 body.projecting .map-wood .wres { display: none; }

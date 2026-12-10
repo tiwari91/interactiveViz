@@ -43,7 +43,10 @@ body[data-mode="wood"] .stage { background: radial-gradient(ellipse at 45% 40%, 
 .wood-key .sw-birch { background: var(--birch); }
 .wood-key .sw-walnut { background: var(--walnut); }
 .wood-key > span { white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
-.wood-caption .wood-cut { position: static; margin: 8px 0 6px; }
+.wood-caption .wood-cut, .wood-caption .wood-print { position: static; margin: 8px 0 6px; }
+.wood-caption .wood-print { display: inline-block; margin-top: 0; text-decoration: none; }
+.wood-caption .wood-print[hidden] { display: none; }
+.wood-print-note { font-size: 0.72rem; opacity: 0.85; }
 .wood-credit { font-size: 0.72rem; opacity: 0.85; }
 .wood-credit a { color: inherit; }
 
@@ -72,7 +75,7 @@ body[data-mode="wood"] .stage-hint { display: none; }
 	.view .wood-piece svg { width: 24px; height: 28px; }
 	.wood-caption { left: 10px; top: 8px; max-width: 120px; }
 	.wood-month { font-size: 1rem; }
-	.wood-stat, .wood-credit, .wood-key, .wood-caption .wood-cut { display: none !important; }
+	.wood-stat, .wood-credit, .wood-key, .wood-caption .wood-cut, .wood-caption .wood-print, .wood-print-note { display: none !important; }
 	/* Projection and hand control are for a laptop or an installation, not a phone. */
 	#projection, #hands { display: none; }
 }

@@ -16,6 +16,7 @@ import { keyEvents, createCharts } from "./insights.js";
 import { initSoundControls } from "./audio/controls.js";
 import { createWood } from "./wood/viewWood.js";
 import { createProjection } from "./projection.js";
+import { createWelcome } from "./welcome.js";
 import { createHands } from "./hands.js";
 
 // On a phone the legend folds away behind "Legend", so the map is near the top of the screen;
@@ -258,6 +259,26 @@ async function start() {
 		});
 	}
 
+	// "More" holds the less-used map options so the dock stays short.
+	const moreBtn = $("#more-btn");
+	const moreList = $("#more-list");
+	const setMore = (open) => {
+		moreList.hidden = !open;
+		moreBtn.setAttribute("aria-expanded", String(open));
+	};
+	moreBtn.addEventListener("click", () => setMore(moreList.hidden));
+	moreList.addEventListener("click", (e) => {
+		const b = e.target.closest("button");
+		if (b && b.id !== "copy-link") setMore(false);
+	});
+	document.addEventListener("pointerdown", (e) => { if (!moreList.hidden && !e.target.closest("#more-menu")) setMore(false); });
+	document.addEventListener("keydown", (e) => {
+		if (e.key === "Escape" && !moreList.hidden) {
+			setMore(false);
+			moreBtn.focus();
+		}
+	});
+
 	const projection = createProjection($("#projection"), stage, store, data);
 	const hands = createHands($("#hands"), stage, store, data);
 
@@ -283,10 +304,12 @@ async function start() {
 		else done("Link in address bar");
 	});
 	window.droughtViz_linkFor = linkFor;
+	// First visit only, and not for a shared link that already points at a month or a reservoir.
+	const welcome = createWelcome(stage, store, data, { skip: params.has("month") || params.has("res") });
 	document.body.dataset.ready = "true";
 
 	// Small hook for the automated checks in tests/check.mjs.
-	window.droughtViz = { store, data, views, audio, projection, hands };
+	window.droughtViz = { store, data, views, audio, projection, hands, welcome };
 }
 
 start();

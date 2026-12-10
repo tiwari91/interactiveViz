@@ -264,12 +264,14 @@ export function createMap2D(container, data, store, tooltip, audio) {
 				drawn = (cum[seg] + (cum[seg + 1] - cum[seg]) * Math.min(1, prog - seg)) / cum[pts.length - 1] * L;
 			}
 			g.select("path").attr("stroke-dasharray", `${drawn.toFixed(1)} ${L.toFixed(1)}`);
-			g.selectAll("g.dpath-stop2").data(p.stops.filter((_, j) => j <= prog + 1e-6), (st) => st.month).join((en) => {
+			const reached = p.stops.filter((_, j) => j <= prog + 1e-6);
+			const newest = reached[reached.length - 1];
+			g.selectAll("g.dpath-stop2").data(reached, (st) => st.month).join((en) => {
 				const sg = en.append("g").attr("class", "dpath-stop2");
 				sg.append("circle").attr("r", 3.5);
 				sg.append("text").attr("x", 7).attr("y", -6);
 				return sg;
-			}).attr("transform", (st) => `translate(${screenPos(st.r.id).join(",")})`).select("text").text((st) => stopLabel(st));
+			}).attr("transform", (st) => `translate(${screenPos(st.r.id).join(",")})`).select("text").text((st) => (st === newest ? stopLabel(st) : ""));
 		});
 	}
 

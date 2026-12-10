@@ -2,7 +2,9 @@
 //   CHROME_BIN=/path/to/chrome-headless-shell node tests/check.mjs
 //   PLAYWRIGHT_FROM (or PW_REQUIRE)=/path/to/package.json picks the playwright install.
 //   CHROME_ARGS replaces the default GL flags (Metal on a Mac, SwiftShader elsewhere).
-//   ONLY=zoom | layers | drought runs one group of checks.
+//   ONLY=zoom | layers | drought | firstvisit runs one group of checks.
+//   SECTION=base,2d,3d-a,3d-b,motion,phone runs only those parts; node tests/run.mjs runs all parts side by side.
+//   SHOTS=all also saves the screenshot gallery (close-ups and dam angles), which no check reads.
 // Serves the repo on a free port, runs the checks, saves screenshots to tests/screenshots/.
 // Every expected count comes from the data files, never a hard-coded number.
 import { createRequire } from "module";
@@ -31,6 +33,11 @@ function serve() {
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
+// SECTION=base,2d,3d-a,3d-b,motion,phone runs only those parts (tests/run.mjs runs them side by side).
+const SECTIONS = process.env.SECTION ? process.env.SECTION.split(",") : null;
+const want = (s) => !SECTIONS || SECTIONS.includes(s);
+const ALL_SHOTS = process.env.SHOTS === "all";
+
 const results = [];
 const preloadWarnings = [];
 function check(name, ok, detail = "") {
@@ -38,7 +45,7 @@ function check(name, ok, detail = "") {
 	console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
 }
 
-async function openPage(browser, base, { phone = false, scheme = "light", query = "", noWebGL = false, reducedMotion = "no-preference" } = {}) {
+async function openPage(browser, base, { phone = false, scheme = "light", query = "", noWebGL = false, reducedMotion = "no-preference", welcome = false } = {}) {
 	const ctx = await browser.newContext({ ...(phone ? devices["iPhone 12"] : { viewport: { width: 1440, height: 1000 } }), colorScheme: scheme, reducedMotion });
 	const page = await ctx.newPage();
 	if (noWebGL) {
@@ -49,6 +56,8 @@ async function openPage(browser, base, { phone = false, scheme = "light", query 
 			};
 		});
 	}
+	// The first-visit card would sit over the map in every fresh context; only its own check shows it.
+	if (!welcome) await page.addInitScript(() => { try { localStorage.setItem("cdi-welcome-seen", "1"); } catch (e) { /* no storage */ } });
 	const errors = [];
 	page.on("console", (m) => m.type() === "error" && errors.push(`${m.text()} @ ${query || "/"} ${m.location().url?.replace(base, "")}:${m.location().lineNumber}`));
 	page.on("pageerror", (e) => errors.push(e.message));
@@ -58,6 +67,10 @@ async function openPage(browser, base, { phone = false, scheme = "light", query 
 	return { ctx, page, errors };
 }
 
+// The less-used dock buttons sit in the "More" menu; open it before clicking one.
+const openMore = async (page) => {
+	if (await page.locator("#more-list").isHidden()) await page.locator("#more-btn").click();
+};
 const stateOf = (page) => page.evaluate(() => window.droughtViz.store.get());
 const setState = (page, patch) => page.evaluate((p) => window.droughtViz.store.set(p), patch);
 const monthIndex = async (page, m) => {
@@ -581,6 +594,52 @@ async function droughtChecks(page) {
 	await waitStill(page, 300);
 }
 
+// First visit: welcome card, the "More" menu, the stage filling the first screen, one label per drought path,
+// and the snow chart's April 1 note.
+async function firstVisitChecks(browser, base) {
+	{
+		const { ctx, page, errors } = await openPage(browser, base, { welcome: true });
+		const card = page.locator(".welcome");
+		const tracked = await page.evaluate(() => window.droughtViz.data.tracked.length);
+		const statePct = (await page.locator(".js-state-pct").innerText()).trim();
+		const text = (await card.count()) ? await card.innerText() : "";
+		check("First visit: welcome card shows, with this month's statewide figure from the data", (await card.isVisible()) && text.includes(`${tracked} tracked reservoirs`) && text.includes(statePct), text.slice(0, 120));
+		await page.locator(".welcome-explore").click();
+		check("First visit: Explore closes the card", (await card.count()) === 0);
+		await page.reload();
+		await page.waitForFunction(() => document.body.dataset.ready === "true", null, { timeout: 120000, polling: 500 });
+		check("First visit: the card stays closed after a reload", (await page.locator(".welcome").count()) === 0);
+		const moreHidden0 = await page.locator("#more-list").isHidden();
+		await page.locator("#more-btn").click();
+		const moreOpen = await page.locator("#more-list").isVisible();
+		const labels = await page.locator("#more-list button:visible").allInnerTexts();
+		await page.keyboard.press("Escape");
+		check("More menu: closed by default, opens with Copy link / Projection / Hand control, Escape closes it", moreHidden0 && moreOpen && [ "Copy link", "Projection", "Hand control" ].every((l) => labels.includes(l)) && (await page.locator("#more-list").isHidden()), labels.join(", "));
+		const box = await page.evaluate(() => {
+			const st = document.querySelector("#stage").getBoundingClientRect();
+			const tl = document.querySelector(".bottom-row").getBoundingClientRect();
+			return { stageH: Math.round(st.height), tlBottom: Math.round(tl.bottom + scrollY), vh: innerHeight, first: document.querySelector(".sidebar .panel-title").textContent.trim() };
+		});
+		check("Layout: the stage fills the first screen and the timeline stays on it", box.stageH >= 0.6 * box.vh && box.tlBottom <= box.vh, `stage ${box.stageH} px, timeline bottom ${box.tlBottom} of ${box.vh}`);
+		check("Layout: the statewide figure leads the sidebar", box.first === "Statewide this month", box.first);
+		await setState(page, { dateIndex: await monthIndex(page, "2015-09") });
+		await page.waitForTimeout(1500);
+		const stops = await page.evaluate(() => ({ dots: document.querySelectorAll(".dpath-stop.on").length, texts: document.querySelectorAll(".dpath-stop.on:not(.dot-only)").length }));
+		check("Drought path: only the newest stop keeps a date label", stops.dots > 1 && stops.texts <= 1, `${stops.dots} stops shown, ${stops.texts} with a label`);
+		await setState(page, { dateIndex: await monthIndex(page, "2014-09") });
+		const snowVal = await page.locator('[data-chart="snow"] .js-val').innerText();
+		const aprDots = await page.locator('[data-chart="snow"] .chart-apr circle').count();
+		check("Snow chart: April 1 readings dotted, and an autumn month quotes that year's April 1 figure", aprDots >= 10 && /Apr 1: \d+%/.test(snowVal), `${aprDots} dots, "${snowVal}"`);
+		check("First visit: zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
+		await ctx.close();
+	}
+	{
+		const { ctx, page } = await openPage(browser, base, { welcome: true, query: "?month=2015-03" });
+		check("First visit: no welcome card on a shared link", (await page.locator(".welcome").count()) === 0);
+		await ctx.close();
+	}
+}
+
 async function main() {
 	fs.mkdirSync(SHOTS, { recursive: true });
 	const server = await serve();
@@ -595,7 +654,8 @@ async function main() {
 
 	try {
 		// ---------- Default mode and WebGL fallback ----------
-		let { ctx, page, errors } = await openPage(browser, base);
+		let ctx, page, errors;
+		if (process.env.ONLY || want("base")) ({ ctx, page, errors } = await openPage(browser, base));
 		if (process.env.ONLY === "layers") {
 			await snowChecks(page);
 			check("Zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
@@ -606,11 +666,16 @@ async function main() {
 			check("Zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 			return;
 		}
+		if (process.env.ONLY === "firstvisit") {
+			await firstVisitChecks(browser, base);
+			return;
+		}
 		if (process.env.ONLY === "zoom") {
 			await zoomChecks(page);
 			check("Zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 			return;
 		}
+		if (want("base")) {
 		const elevMeta = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "elevation.json"), "utf8")).grids;
 		check("Elevation grids ship in the compact encoding", Object.values(elevMeta).every((g) => g.encoding === "grad-planes-v1" && fs.statSync(path.join(ROOT, "data", g.file)).size === g.rows * g.cols * 2), Object.values(elevMeta).map((g) => `${g.file} ${g.encoding}`).join(", "));
 		const walk = (d) => fs.readdirSync(path.join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : e.name.endsWith(".js") ? [ `${d}/${e.name}` ] : []));
@@ -622,6 +687,7 @@ async function main() {
 		check("Top bar images all load (naturalWidth > 0)", topImgs.length > 0 && topImgs.every((i) => i.ok), topImgs.map((i) => `${i.src} ${i.ok ? "ok" : "BROKEN"}`).join(", "));
 		check("Default view is 3D",(await stateOf(page)).mode === "3d" && (await page.locator("#view-3d canvas").count()) === 1);
 		check("Loading overlay clears after 3D builds", await page.locator("#loading.done").count() === 1);
+		await firstVisitChecks(browser, base);
 		// ---------- Workspace: layers, step, key events, charts, scale bar ----------
 		{
 			const on = (n) => page.evaluate((k) => window.droughtViz.views["3d"].debug().layerOn(k), n);
@@ -750,6 +816,8 @@ async function main() {
 		check("A saved 2D choice is honoured", (await stateOf(page)).mode === "2d");
 		await ctx.close();
 		allErrors.push(...errors);
+		} else if (ctx) await ctx.close();
+		if (want("2d")) {
 		({ ctx, page, errors } = await openPage(browser, base, { noWebGL: true }));
 		check("Without WebGL the page falls back to 2D", (await stateOf(page)).mode === "2d" && (await page.locator(".mode-switch button[data-mode=\"3d\"]").isDisabled()));
 		await ctx.close();
@@ -1069,6 +1137,8 @@ async function main() {
 		allErrors.push(...errors);
 		await ctx.close();
 
+		}
+		if (want("3d-a")) {
 		// ---------- Desktop 3D ----------
 		({ ctx, page, errors } = await openPage(browser, base, { query: "?mode=3d&month=2014-09" }));
 		await waitStill(page);
@@ -1302,6 +1372,13 @@ async function main() {
 		check("Bank trees grow only on vegetated ground", rip.minVeg >= 0.05, `lowest vegetation under a tree ${rip.minVeg.toFixed(2)}`);
 		const homeDist = await page.evaluate(() => { const v = window.droughtViz.views["3d"].debug(); return v.sc.camera.aspect >= 1 ? 1180 : 1700; });
 		check("Bank trees fade out well before the state overview", rip.fade[1] < homeDist / 2, `gone by ${rip.fade[1]} units; overview at ${homeDist}`);
+			allErrors.push(...errors);
+			await ctx.close();
+		}
+		if (want("3d-b")) {
+			({ ctx, page, errors } = await openPage(browser, base, { query: "?mode=3d&month=2014-09" }));
+			await waitStill(page);
+			const box = await page.locator("#view-3d").boundingBox();
 		// Wildlife round the dams (waterbirds, vultures, deer, cattle): skipped at the overview,
 		// drawn close in, never on steep ground, and waterbirds sit on the month's water.
 		{
@@ -1505,8 +1582,10 @@ async function main() {
 				}, g.id));
 			}
 			await debug3d(page, `c.setPose(${JSON.stringify(pose0)})`);
-			const badFar = far.filter((g) => g.xz > 0.1 || g.px > 4);
-			const badNear = near.filter((g) => g.xz > 0.1 || g.dy > 0.08 || g.px > 12);
+			// Pixel limits were set on a 530 px tall map; they scale with the map's height on screen.
+			const pxScale = Math.max(1, (await page.locator("#view-3d canvas").boundingBox()).height / 530);
+			const badFar = far.filter((g) => g.xz > 0.1 || g.px > 4 * pxScale);
+			const badNear = near.filter((g) => g.xz > 0.1 || g.dy > 0.08 || g.px > 12 * pxScale);
 			const worst = (a, k) => Math.max(...a.map((g) => g[k])).toFixed(2);
 			check("Every dam's river leaves from the foot of the dam, at the state view and close in (relief flattened)",
 				far.length >= 30 && near.length === far.length && badFar.length === 0 && badNear.length === 0 && near.every((g) => g.vs < 0.5 && g.z > 50),
@@ -1590,7 +1669,8 @@ async function main() {
 			[ "PNF", "2014-09", "day", "3d-pineflat-sep2014-day.png" ],
 			[ "PNF", "2014-09", "night", "3d-pineflat-sep2014-night.png" ],
 		];
-		for (const [ id, month, sky, file ] of closeUps) {
+		// The full close-up gallery is for eyes only (SHOTS=all); the moon check needs Pine Flat at night.
+		for (const [ id, month, sky, file ] of closeUps.filter((u) => ALL_SHOTS || (u[0] === "PNF" && u[2] === "night"))) {
 			await page.selectOption(".js-sky", sky);
 			await setState(page, { dateIndex: await monthIndex(page, month), selected: id });
 			await waitStill(page, 3000);
@@ -1615,7 +1695,7 @@ async function main() {
 			c.sc.camera.position.set(t[0] + Math.sin(pol) * Math.sin(az) * d, t[1] + Math.cos(pol) * d, t[2] + Math.sin(pol) * Math.cos(az) * d);
 			c.sc.controls.update();
 		}, [ daz, dpol ]);
-		for (const [ id, month, sky ] of [ [ "PNF", "2014-09", "night" ], [ "WSN", "2017-04", "day" ], [ "SHA", "2017-04", "night" ], [ "ORO", "2017-04", "day" ], [ "FOL", "2014-09", "night" ] ]) {
+		for (const [ id, month, sky ] of (ALL_SHOTS ? [ [ "PNF", "2014-09", "night" ], [ "WSN", "2017-04", "day" ], [ "SHA", "2017-04", "night" ], [ "ORO", "2017-04", "day" ], [ "FOL", "2014-09", "night" ] ] : [])) {
 			await page.selectOption(".js-sky", sky);
 			await setState(page, { dateIndex: await monthIndex(page, month), selected: id });
 			await waitStill(page, 1500);
@@ -1709,6 +1789,8 @@ async function main() {
 		allErrors.push(...errors);
 		await ctx.close();
 
+		}
+		if (want("motion")) {
 		// ---------- Reduced motion: replay cuts between stops ----------
 		({ ctx, page, errors } = await openPage(browser, base, { query: "?mode=3d", reducedMotion: "reduce" }));
 		await waitStill(page, 500);
@@ -1792,14 +1874,27 @@ async function main() {
 			check("Cut file: valid SVG in mm, one group per sheet, inlays, red hairline cuts", cut.ok && cut.w === "210mm" && cut.sheets >= 5 && cut.inlays === 2 && cut.hairline, JSON.stringify(cut));
 			const [ dl ] = await Promise.all([ page.waitForEvent("download"), page.locator(".wood-cut").click() ]);
 			check("Cut file downloads named by month", dl.suggestedFilename() === "california-drought-2017-09.svg", dl.suggestedFilename());
+			// 3D print: the link gives the September model for the month, or the latest one before it.
+			await page.waitForFunction(() => !document.querySelector(".wood-print").hidden);
+			const pr = await page.evaluate(() => {
+				const v = window.droughtViz.views.wood, ms = window.droughtViz.data.months;
+				const a = document.querySelector(".wood-print");
+				return { label: a.textContent, href: a.getAttribute("href"), mar15: v.printFor(ms.indexOf("2015-03"))?.month, first: v.printFor(0)?.month };
+			});
+			check("3D print link names its month and points at that STL", pr.label === "Download 3D print, Sep 2017 (STL)" && pr.href === "assets/print/reservoirs-2017-09.stl" && pr.mar15 === "2014-09" && pr.first === "2012-09", JSON.stringify(pr));
+			const [ pdl ] = await Promise.all([ page.waitForEvent("download"), page.locator(".wood-print").click() ]);
+			const stl = fs.readFileSync(await pdl.path());
+			const tris = stl.readUInt32LE(80);
+			check("3D print downloads as a binary STL named by month", pdl.suggestedFilename() === "california-reservoirs-2017-09.stl" && tris > 1000 && stl.length === 84 + tris * 50, `${pdl.suggestedFilename()}, ${tris} triangles`);
 			await shot(page, "desktop-wood.png", "#map");
 
 			// Projection mode
+			await openMore(page);
 			await page.locator("#projection").click();
 			await page.keyboard.press("Shift+ArrowRight");
 			await page.keyboard.press("+");
 			await page.keyboard.press("PageDown");
-			const pj = await page.evaluate(() => ({ on: window.droughtViz.projection.on, fit: window.droughtViz.projection.fit, cls: document.body.classList.contains("projecting"), month: window.droughtViz.data.months[window.droughtViz.store.get().dateIndex], dock: [ ...document.querySelectorAll(".map-dock > *") ].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.id || e.className) }));
+			const pj = await page.evaluate(() => ({ on: window.droughtViz.projection.on, fit: window.droughtViz.projection.fit, cls: document.body.classList.contains("projecting"), month: window.droughtViz.data.months[window.droughtViz.store.get().dateIndex], dock: [ ...document.querySelectorAll(".map-dock button") ].filter((e) => e.offsetParent !== null && getComputedStyle(e).display !== "none").map((e) => e.id || e.className) }));
 			check("Projection: map only, keys move and size it, PageDown steps the month", pj.on && pj.cls && pj.fit.x === 20 && pj.fit.s > 1 && pj.month === "2017-08" && pj.dock.join() === "projection", JSON.stringify(pj));
 			await shot(page, "desktop-projection.png");
 			await page.keyboard.press("0");
@@ -1825,7 +1920,9 @@ async function main() {
 						window.__grant = () => res({ getTracks: () => [ { stop: () => { window.__camStops += 1; } } ] });
 					});
 				});
+				await openMore(page);
 				await page.locator("#hands").click();
+				await openMore(page);
 				await page.locator("#hands").click();
 				await page.evaluate(() => window.__grant());
 				await page.waitForTimeout(200);
@@ -1866,6 +1963,8 @@ async function main() {
 			await ctx.close();
 		}
 
+		}
+		if (want("phone")) {
 		// ---------- iPhone 12 ----------
 		for (const scheme of [ "light", "dark" ]) {
 			for (const mode of [ "2d", "3d" ]) {
@@ -1931,6 +2030,7 @@ async function main() {
 			}
 		}
 
+		}
 		check("No preload warnings (each preload is used, with matching credentials)", preloadWarnings.length === 0, preloadWarnings.slice(0, 2).join(" | "));
 		check("Zero console errors", allErrors.length === 0, allErrors.slice(0, 3).join(" | "));
 	} finally {

@@ -1,0 +1,729 @@
+{
+	"pieces": [
+		{
+			"month": "2012-09",
+			"file": "assets/print/reservoirs-2012-09.stl",
+			"preview": "assets/print/preview/reservoirs-2012-09.png",
+			"statewide": 0.599,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.569
+				},
+				{
+					"id": "ORO",
+					"pct": 0.559
+				},
+				{
+					"id": "CLE",
+					"pct": 0.735
+				},
+				{
+					"id": "NML",
+					"pct": 0.629
+				},
+				{
+					"id": "DNP",
+					"pct": 0.603
+				},
+				{
+					"id": "BER",
+					"pct": 0.745
+				},
+				{
+					"id": "ALM",
+					"pct": 0.771
+				},
+				{
+					"id": "PNF",
+					"pct": 0.193
+				},
+				{
+					"id": "FOL",
+					"pct": 0.463
+				},
+				{
+					"id": "BUL",
+					"pct": 0.648
+				}
+			]
+		},
+		{
+			"month": "2013-09",
+			"file": "assets/print/reservoirs-2013-09.stl",
+			"preview": "assets/print/preview/reservoirs-2013-09.png",
+			"statewide": 0.491,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.419
+				},
+				{
+					"id": "ORO",
+					"pct": 0.462
+				},
+				{
+					"id": "CLE",
+					"pct": 0.532
+				},
+				{
+					"id": "NML",
+					"pct": 0.436
+				},
+				{
+					"id": "DNP",
+					"pct": 0.531
+				},
+				{
+					"id": "BER",
+					"pct": 0.71
+				},
+				{
+					"id": "ALM",
+					"pct": 0.629
+				},
+				{
+					"id": "PNF",
+					"pct": 0.154
+				},
+				{
+					"id": "FOL",
+					"pct": 0.37
+				},
+				{
+					"id": "BUL",
+					"pct": 0.567
+				}
+			]
+		},
+		{
+			"month": "2014-09",
+			"file": "assets/print/reservoirs-2014-09.stl",
+			"preview": "assets/print/preview/reservoirs-2014-09.png",
+			"statewide": 0.331,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.254
+				},
+				{
+					"id": "ORO",
+					"pct": 0.304
+				},
+				{
+					"id": "CLE",
+					"pct": 0.248
+				},
+				{
+					"id": "NML",
+					"pct": 0.217
+				},
+				{
+					"id": "DNP",
+					"pct": 0.383
+				},
+				{
+					"id": "BER",
+					"pct": 0.567
+				},
+				{
+					"id": "ALM",
+					"pct": 0.541
+				},
+				{
+					"id": "PNF",
+					"pct": 0.114
+				},
+				{
+					"id": "FOL",
+					"pct": 0.354
+				},
+				{
+					"id": "BUL",
+					"pct": 0.432
+				}
+			]
+		},
+		{
+			"month": "2015-09",
+			"file": "assets/print/reservoirs-2015-09.stl",
+			"preview": "assets/print/preview/reservoirs-2015-09.png",
+			"statewide": 0.311,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.352
+				},
+				{
+					"id": "ORO",
+					"pct": 0.299
+				},
+				{
+					"id": "CLE",
+					"pct": 0.223
+				},
+				{
+					"id": "NML",
+					"pct": 0.112
+				},
+				{
+					"id": "DNP",
+					"pct": 0.317
+				},
+				{
+					"id": "BER",
+					"pct": 0.524
+				},
+				{
+					"id": "ALM",
+					"pct": 0.536
+				},
+				{
+					"id": "PNF",
+					"pct": 0.119
+				},
+				{
+					"id": "FOL",
+					"pct": 0.178
+				},
+				{
+					"id": "BUL",
+					"pct": 0.409
+				}
+			]
+		},
+		{
+			"month": "2016-09",
+			"file": "assets/print/reservoirs-2016-09.stl",
+			"preview": "assets/print/preview/reservoirs-2016-09.png",
+			"statewide": 0.494,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.618
+				},
+				{
+					"id": "ORO",
+					"pct": 0.458
+				},
+				{
+					"id": "CLE",
+					"pct": 0.396
+				},
+				{
+					"id": "NML",
+					"pct": 0.22
+				},
+				{
+					"id": "DNP",
+					"pct": 0.65
+				},
+				{
+					"id": "BER",
+					"pct": 0.54
+				},
+				{
+					"id": "ALM",
+					"pct": 0.693
+				},
+				{
+					"id": "PNF",
+					"pct": 0.16
+				},
+				{
+					"id": "FOL",
+					"pct": 0.314
+				},
+				{
+					"id": "BUL",
+					"pct": 0.665
+				}
+			]
+		},
+		{
+			"month": "2017-09",
+			"file": "assets/print/reservoirs-2017-09.stl",
+			"preview": "assets/print/preview/reservoirs-2017-09.png",
+			"statewide": 0.687,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.743
+				},
+				{
+					"id": "ORO",
+					"pct": 0.376
+				},
+				{
+					"id": "CLE",
+					"pct": 0.732
+				},
+				{
+					"id": "NML",
+					"pct": 0.843
+				},
+				{
+					"id": "DNP",
+					"pct": 0.837
+				},
+				{
+					"id": "BER",
+					"pct": 0.871
+				},
+				{
+					"id": "ALM",
+					"pct": 0.732
+				},
+				{
+					"id": "PNF",
+					"pct": 0.591
+				},
+				{
+					"id": "FOL",
+					"pct": 0.681
+				},
+				{
+					"id": "BUL",
+					"pct": 0.713
+				}
+			]
+		},
+		{
+			"month": "2018-09",
+			"file": "assets/print/reservoirs-2018-09.stl",
+			"preview": "assets/print/preview/reservoirs-2018-09.png",
+			"statewide": 0.583,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.528
+				},
+				{
+					"id": "ORO",
+					"pct": 0.386
+				},
+				{
+					"id": "CLE",
+					"pct": 0.613
+				},
+				{
+					"id": "NML",
+					"pct": 0.744
+				},
+				{
+					"id": "DNP",
+					"pct": 0.742
+				},
+				{
+					"id": "BER",
+					"pct": 0.788
+				},
+				{
+					"id": "ALM",
+					"pct": 0.678
+				},
+				{
+					"id": "PNF",
+					"pct": 0.222
+				},
+				{
+					"id": "FOL",
+					"pct": 0.479
+				},
+				{
+					"id": "BUL",
+					"pct": 0.639
+				}
+			]
+		},
+		{
+			"month": "2019-09",
+			"file": "assets/print/reservoirs-2019-09.stl",
+			"preview": "assets/print/preview/reservoirs-2019-09.png",
+			"statewide": 0.741,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.753
+				},
+				{
+					"id": "ORO",
+					"pct": 0.63
+				},
+				{
+					"id": "CLE",
+					"pct": 0.835
+				},
+				{
+					"id": "NML",
+					"pct": 0.847
+				},
+				{
+					"id": "DNP",
+					"pct": 0.838
+				},
+				{
+					"id": "BER",
+					"pct": 0.879
+				},
+				{
+					"id": "ALM",
+					"pct": 0.73
+				},
+				{
+					"id": "PNF",
+					"pct": 0.555
+				},
+				{
+					"id": "FOL",
+					"pct": 0.732
+				},
+				{
+					"id": "BUL",
+					"pct": 0.709
+				}
+			]
+		},
+		{
+			"month": "2020-09",
+			"file": "assets/print/reservoirs-2020-09.stl",
+			"preview": "assets/print/preview/reservoirs-2020-09.png",
+			"statewide": 0.546,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.483
+				},
+				{
+					"id": "ORO",
+					"pct": 0.461
+				},
+				{
+					"id": "CLE",
+					"pct": 0.553
+				},
+				{
+					"id": "NML",
+					"pct": 0.633
+				},
+				{
+					"id": "DNP",
+					"pct": 0.698
+				},
+				{
+					"id": "BER",
+					"pct": 0.749
+				},
+				{
+					"id": "ALM",
+					"pct": 0.595
+				},
+				{
+					"id": "PNF",
+					"pct": 0.207
+				},
+				{
+					"id": "FOL",
+					"pct": 0.434
+				},
+				{
+					"id": "BUL",
+					"pct": 0.652
+				}
+			]
+		},
+		{
+			"month": "2021-09",
+			"file": "assets/print/reservoirs-2021-09.stl",
+			"preview": "assets/print/preview/reservoirs-2021-09.png",
+			"statewide": 0.353,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.236
+				},
+				{
+					"id": "ORO",
+					"pct": 0.223
+				},
+				{
+					"id": "CLE",
+					"pct": 0.29
+				},
+				{
+					"id": "NML",
+					"pct": 0.351
+				},
+				{
+					"id": "DNP",
+					"pct": 0.497
+				},
+				{
+					"id": "BER",
+					"pct": 0.568
+				},
+				{
+					"id": "ALM",
+					"pct": 0.548
+				},
+				{
+					"id": "PNF",
+					"pct": 0.199
+				},
+				{
+					"id": "FOL",
+					"pct": 0.235
+				},
+				{
+					"id": "BUL",
+					"pct": 0.408
+				}
+			]
+		},
+		{
+			"month": "2022-09",
+			"file": "assets/print/reservoirs-2022-09.stl",
+			"preview": "assets/print/preview/reservoirs-2022-09.png",
+			"statewide": 0.392,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.333
+				},
+				{
+					"id": "ORO",
+					"pct": 0.348
+				},
+				{
+					"id": "CLE",
+					"pct": 0.226
+				},
+				{
+					"id": "NML",
+					"pct": 0.258
+				},
+				{
+					"id": "DNP",
+					"pct": 0.521
+				},
+				{
+					"id": "BER",
+					"pct": 0.511
+				},
+				{
+					"id": "ALM",
+					"pct": 0.531
+				},
+				{
+					"id": "PNF",
+					"pct": 0.149
+				},
+				{
+					"id": "FOL",
+					"pct": 0.354
+				},
+				{
+					"id": "BUL",
+					"pct": 0.654
+				}
+			]
+		},
+		{
+			"month": "2023-09",
+			"file": "assets/print/reservoirs-2023-09.stl",
+			"preview": "assets/print/preview/reservoirs-2023-09.png",
+			"statewide": 0.709,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.732
+				},
+				{
+					"id": "ORO",
+					"pct": 0.734
+				},
+				{
+					"id": "CLE",
+					"pct": 0.521
+				},
+				{
+					"id": "NML",
+					"pct": 0.79
+				},
+				{
+					"id": "DNP",
+					"pct": 0.847
+				},
+				{
+					"id": "BER",
+					"pct": 0.776
+				},
+				{
+					"id": "ALM",
+					"pct": 0.715
+				},
+				{
+					"id": "PNF",
+					"pct": 0.662
+				},
+				{
+					"id": "FOL",
+					"pct": 0.684
+				},
+				{
+					"id": "BUL",
+					"pct": 0.723
+				}
+			]
+		},
+		{
+			"month": "2024-09",
+			"file": "assets/print/reservoirs-2024-09.stl",
+			"preview": "assets/print/preview/reservoirs-2024-09.png",
+			"statewide": 0.65,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.608
+				},
+				{
+					"id": "ORO",
+					"pct": 0.533
+				},
+				{
+					"id": "CLE",
+					"pct": 0.703
+				},
+				{
+					"id": "NML",
+					"pct": 0.76
+				},
+				{
+					"id": "DNP",
+					"pct": 0.751
+				},
+				{
+					"id": "BER",
+					"pct": 0.851
+				},
+				{
+					"id": "ALM",
+					"pct": 0.704
+				},
+				{
+					"id": "PNF",
+					"pct": 0.395
+				},
+				{
+					"id": "FOL",
+					"pct": 0.472
+				},
+				{
+					"id": "BUL",
+					"pct": 0.67
+				}
+			]
+		},
+		{
+			"month": "2025-09",
+			"file": "assets/print/reservoirs-2025-09.stl",
+			"preview": "assets/print/preview/reservoirs-2025-09.png",
+			"statewide": 0.645,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.588
+				},
+				{
+					"id": "ORO",
+					"pct": 0.582
+				},
+				{
+					"id": "CLE",
+					"pct": 0.744
+				},
+				{
+					"id": "NML",
+					"pct": 0.677
+				},
+				{
+					"id": "DNP",
+					"pct": 0.772
+				},
+				{
+					"id": "BER",
+					"pct": 0.852
+				},
+				{
+					"id": "ALM",
+					"pct": 0.671
+				},
+				{
+					"id": "PNF",
+					"pct": 0.227
+				},
+				{
+					"id": "FOL",
+					"pct": 0.455
+				},
+				{
+					"id": "BUL",
+					"pct": 0.669
+				}
+			]
+		},
+		{
+			"month": "2026-09",
+			"file": "assets/print/reservoirs-2026-09.stl",
+			"preview": "assets/print/preview/reservoirs-2026-09.png",
+			"statewide": 0.605,
+			"reservoirs": [
+				{
+					"id": "SHA",
+					"pct": 0.538
+				},
+				{
+					"id": "ORO",
+					"pct": 0.46
+				},
+				{
+					"id": "CLE",
+					"pct": 0.688
+				},
+				{
+					"id": "NML",
+					"pct": 0.639
+				},
+				{
+					"id": "DNP",
+					"pct": 0.754
+				},
+				{
+					"id": "BER",
+					"pct": 0.838
+				},
+				{
+					"id": "ALM",
+					"pct": 0.708
+				},
+				{
+					"id": "PNF",
+					"pct": 0.158
+				},
+				{
+					"id": "FOL",
+					"pct": 0.437
+				},
+				{
+					"id": "BUL",
+					"pct": 0.716
+				}
+			]
+		}
+	],
+	"size_mm": [
+		196,
+		64,
+		76
+	]
+}

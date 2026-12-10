@@ -139,6 +139,22 @@ These parts of the page are made in the spirit of that work. None of her photos,
 - **Cut file**: "Download cut file (SVG)" in the wood view saves the month as a laser-cutter file in millimetres:
   one group per sheet (base outline, five birch layers, walnut and dark-walnut inlays), red hairline cuts, black
   engraving for the month.
+- **3D print**: "Download 3D print (STL)" in the wood view saves a printable model of the ten largest reservoirs.
+  Each reservoir is a round column on a base plate. Column height is % full (60 mm = 100%) and column area is
+  capacity, so a column's volume follows the water stored. A back wall carries 25 / 50 / 75 / 100% lines and the
+  month, the plate carries each name and %, and the back of the wall carries a caption. The piece is
+  196 × 64 × 76 mm with a flat bottom and no overhangs, so it prints without supports on a 200 mm bed.
+  There is one model per September (the end of the water year). The link gives the latest one up to the month on
+  the timeline and names it.
+  - The models are in `assets/print/` (`reservoirs-YYYY-MM.stl`, a PNG preview of each in `preview/`, and the
+    list in `index.json`). `scripts/build_print_models.mjs` writes them from the data files. It writes one script
+    per month in `assets/print/src/`, then runs [Sculta](https://www.npmjs.com/package/sculta-3d) 0.4.6 to make the
+    STL and the preview. After a data refresh, run `node scripts/build_print_models.mjs` (or name months, for example
+    `2014-09`) and commit the new files. If Sculta is not at the default path, set `SCULTA` to its `bin/sculta.mjs`.
+  - Sculta is GPL-3.0. It is a build tool only: it is not bundled into the page or the repository. Only its output
+    (the STL and PNG files) and our own generator and model scripts are committed.
+  - Sculta's built-in font has only capital letters, digits and a few signs, so the engraving reads, for example,
+    "SHASTA" and "25", and the caption says "PERCENT" in place of "%".
 - **Projection mode**: only the map, on black, for projecting onto a cut-out California. Arrows move it
   (Shift for bigger steps), + / − size, &lt; / &gt; turn, PageUp / PageDown step the month, 0 resets, Esc leaves.
   The fit is remembered in the browser.

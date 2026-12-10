@@ -22,7 +22,7 @@ function monthIndex(months) {
 }
 
 // Fill short gaps in place; returns how each filled month was made.
-function fillGaps(series) {
+export function fillGaps(series) {
 	const filled = new Array(series.length).fill(null);
 	const known = series.map((v, i) => (v === null ? -1 : i)).filter((i) => i >= 0);
 	for (let k = 1; k < known.length; k++) {

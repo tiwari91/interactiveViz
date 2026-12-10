@@ -357,4 +357,5 @@ body:has(.detail-card:not([hidden])) .stage-hint { display: none; }
 .dpath-dot { position: absolute; left: -4px; top: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); border: 1.5px solid #1d3a5c; }
 .dpath-text { position: absolute; white-space: nowrap; font: 500 0.68rem/1.2 var(--font-mono); color: #1d3a5c; background: color-mix(in srgb, #f4f7fa 90%, transparent); border: 1px solid color-mix(in srgb, #1d3a5c 35%, transparent); border-radius: 3px; padding: 1px 4px; }
 .labels-off .dpath-text { display: none; }
+.dpath-stop.dot-only .dpath-text { display: none; }
 @media (prefers-reduced-motion: reduce) { .flare.on * { animation: none !important; } .dpath-stop { transition: none; } }

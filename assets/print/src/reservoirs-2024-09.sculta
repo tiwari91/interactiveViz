@@ -1,0 +1,51 @@
+# California Drought Impact: printable reservoir model for SEPTEMBER 2024. Made by scripts/build_print_models.mjs.
+# Z-up, millimetres. Ten largest reservoirs: column height = % full (60 mm = 100%), column area = capacity.
+units("mm")
+model = box(196, 64, 4, z0=0) | bevel(vertical, 3)
+  | add(box(190, 3, 72.5, z0=3.5), at=(0, 30.5, 0))
+  | add(cyl(11, 36.959, segs=64, z0=3.5), at=(-75.084, 16, 0))   # SHA 61%
+  | add(cyl(9.697, 32.505, segs=64, z0=3.5), at=(-50.555, 16, 0))   # ORO 53%
+  | add(cyl(8.066, 42.663, segs=64, z0=3.5), at=(-28.96, 16, 0))   # CLE 70%
+  | add(cyl(7.987, 46.085, segs=64, z0=3.5), at=(-9.075, 16, 0))   # NML 76%
+  | add(cyl(7.346, 45.562, segs=64, z0=3.5), at=(10.089, 16, 0))   # DNP 75%
+  | add(cyl(6.526, 51.552, segs=64, z0=3.5), at=(27.792, 16, 0))   # BER 85%
+  | add(cyl(5.897, 42.748, segs=64, z0=3.5), at=(44.046, 16, 0))   # ALM 70%
+  | add(cyl(5.156, 24.208, segs=64, z0=3.5), at=(58.93, 16, 0))   # PNF 40%
+  | add(cyl(5.091, 28.82, segs=64, z0=3.5), at=(73.008, 16, 0))   # FOL 47%
+  | add(cyl(5.077, 40.711, segs=64, z0=3.5), at=(87.007, 16, 0))   # BUL 67%
+  | cut(text3d("61", height=3.5, depth=2), at=(-75.084, 1.5, 3.2))
+  | cut(text3d("SHASTA", height=2.6, depth=2, rot=(0, 0, 90)), at=(-75.084, -22.9, 3.2))
+  | cut(text3d("53", height=3.5, depth=2), at=(-50.555, 2.803, 3.2))
+  | cut(text3d("OROVILLE", height=2.6, depth=2, rot=(0, 0, 90)), at=(-50.555, -20.7, 3.2))
+  | cut(text3d("70", height=3.5, depth=2), at=(-28.96, 4.434, 3.2))
+  | cut(text3d("TRINITY", height=2.6, depth=2, rot=(0, 0, 90)), at=(-28.96, -21.8, 3.2))
+  | cut(text3d("76", height=3.5, depth=2), at=(-9.075, 4.513, 3.2))
+  | cut(text3d("NEW MELONES", height=2.6, depth=2, rot=(0, 0, 90)), at=(-9.075, -17.4, 3.2))
+  | cut(text3d("75", height=3.5, depth=2), at=(10.089, 5.154, 3.2))
+  | cut(text3d("DON PEDRO", height=2.6, depth=2, rot=(0, 0, 90)), at=(10.089, -19.6, 3.2))
+  | cut(text3d("85", height=3.5, depth=2), at=(27.792, 5.974, 3.2))
+  | cut(text3d("BERRYESSA", height=2.6, depth=2, rot=(0, 0, 90)), at=(27.792, -19.6, 3.2))
+  | cut(text3d("70", height=3.5, depth=2), at=(44.046, 6.603, 3.2))
+  | cut(text3d("ALMANOR", height=2.6, depth=2, rot=(0, 0, 90)), at=(44.046, -21.8, 3.2))
+  | cut(text3d("40", height=3.5, depth=2), at=(58.93, 7.344, 3.2))
+  | cut(text3d("PINE FLAT", height=2.6, depth=2, rot=(0, 0, 90)), at=(58.93, -19.6, 3.2))
+  | cut(text3d("47", height=3.5, depth=2), at=(73.008, 7.409, 3.2))
+  | cut(text3d("FOLSOM", height=2.6, depth=2, rot=(0, 0, 90)), at=(73.008, -22.9, 3.2))
+  | cut(text3d("67", height=3.5, depth=2), at=(87.007, 7.423, 3.2))
+  | cut(text3d("BULLARDS", height=2.6, depth=2, rot=(0, 0, 90)), at=(87.007, -20.7, 3.2))
+  | cut(box(182, 1.6, 0.8), at=(4, 29, 19))
+  | cut(text3d("25", height=2.5, depth=2, rot=(90, 0, 0)), at=(-93, 29.8, 19))
+  | cut(box(182, 1.6, 0.8), at=(4, 29, 34))
+  | cut(text3d("50", height=2.5, depth=2, rot=(90, 0, 0)), at=(-93, 29.8, 34))
+  | cut(box(182, 1.6, 0.8), at=(4, 29, 49))
+  | cut(text3d("75", height=2.5, depth=2, rot=(90, 0, 0)), at=(-93, 29.8, 49))
+  | cut(box(182, 1.6, 0.8), at=(4, 29, 64))
+  | cut(text3d("100", height=2.5, depth=2, rot=(90, 0, 0)), at=(-93, 29.8, 64))
+  | cut(text3d("SEPTEMBER 2024", height=4.5, depth=2, rot=(90, 0, 0)), at=(0, 29.8, 71.5))
+  | cut(text3d("CALIFORNIA DROUGHT IMPACT", height=6, depth=2, rot=(90, 0, 180)), at=(0, 31.2, 62))
+  | cut(text3d("SEPTEMBER 2024", height=5, depth=2, rot=(90, 0, 180)), at=(0, 31.2, 52))
+  | cut(text3d("STATEWIDE 65 PERCENT FULL", height=3.5, depth=2, rot=(90, 0, 180)), at=(0, 31.2, 44))
+  | cut(text3d("TEN LARGEST RESERVOIRS", height=3.5, depth=2, rot=(90, 0, 180)), at=(0, 31.2, 34))
+  | cut(text3d("HEIGHT: PERCENT FULL", height=3.5, depth=2, rot=(90, 0, 180)), at=(0, 31.2, 28))
+  | cut(text3d("AREA: CAPACITY", height=3.5, depth=2, rot=(90, 0, 180)), at=(0, 31.2, 22))
+  | cut(text3d("DATA: CDEC END OF MONTH STORAGE", height=2.8, depth=2, rot=(90, 0, 180)), at=(0, 31.2, 14))

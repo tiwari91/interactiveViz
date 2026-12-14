@@ -5,6 +5,7 @@ import { pctAt, ofAvgAt } from "../data.js";
 import { makeProjection, fmtPct, fmtMonth } from "../scales.js";
 import { createWoodField, pathOf, areaShare, DRY_BELOW, DEEP_BELOW } from "./field.js";
 import { cutFileSVG, download } from "./cutfile.js";
+import { buildReservoirSTL, downloadSTL } from "./stl.js";
 import { moveTarget } from "../roving.js";
 
 const d3 = window.d3;
@@ -48,8 +49,8 @@ export function createWood(container, data, store, tooltip) {
 			<p class="wood-stat"></p>
 			<p class="wood-key"><span><span class="sw sw-birch"></span> Birch: near usual or above</span><span><span class="sw sw-walnut"></span> Walnut: below ${Math.round(DRY_BELOW * 100)}% of usual</span><span><span class="sw sw-deep"></span> Dark walnut: below ${Math.round(DEEP_BELOW * 100)}%</span></p>
 			<button type="button" class="stage-btn wood-cut">Download cut file (SVG)</button>
-			<a class="stage-btn wood-print" hidden download>Download 3D print (STL)</a>
-			<p class="wood-print-note" hidden></p>
+			<button type="button" class="stage-btn wood-print">Download 3D print (STL)</button>
+			<p class="wood-print-note"></p>
 			<p class="wood-credit">After Yoon Chung Han’s laser-cut wood sculptures (2016). <a href="${HER_PAGE}" target="_blank" rel="noopener">Her project page</a>. Between reservoirs the walnut is drawn, not mapped.</p>
 		</div>
 		<div class="wood-strip" role="group" aria-label="Six pieces, one September per year"></div>`;
@@ -137,30 +138,26 @@ export function createWood(container, data, store, tooltip) {
 		download(api.cutFile(i), `california-drought-${data.months[i]}.svg`);
 	});
 
-	// 3D-print models are made offline (scripts/build_print_models.mjs), one per September.
-	// The link gives the latest piece at or before the month on the timeline, and says which.
-	let prints = [];
-	const printLink = container.querySelector(".wood-print");
+	// 3D-print models are generated on demand in the browser as watertight binary STL for any month.
+	const printBtn = container.querySelector(".wood-print");
 	const printNote = container.querySelector(".wood-print-note");
-	let printsReady = null;
-	const loadPrints = () => (printsReady ??= fetch("assets/print/index.json")
-		.then((r) => (r.ok ? r.json() : null))
-		.then((j) => { prints = j?.pieces ?? []; updatePrint(store.get().dateIndex); })
-		.catch(() => {}));
 	function printFor(i) {
 		const m = data.months[i];
-		return prints.filter((p) => p.month <= m).pop() ?? prints[0] ?? null;
+		return m ? { month: m, generated: true } : null;
 	}
 	function updatePrint(i) {
 		const p = printFor(i);
-		printLink.hidden = printNote.hidden = !p;
+		printBtn.hidden = printNote.hidden = !p;
 		if (!p) return;
-		const label = fmtMonth(data.dates[data.months.indexOf(p.month)] ?? new Date(`${p.month}-15`));
-		printLink.href = p.file;
-		printLink.download = `california-reservoirs-${p.month}.stl`;
-		printLink.textContent = `Download 3D print, ${label} (STL)`;
-		printNote.textContent = `Ten largest reservoirs: height is % full, area is capacity. 196 × 64 × 76 mm, no supports. One model per September${p.month === data.months[i] ? "" : `; this is the latest one up to ${fmtMonth(data.dates[i])}`}.`;
+		const label = fmtMonth(data.dates[i]);
+		printBtn.textContent = `Download 3D print, ${label} (STL)`;
+		printNote.textContent = "Ten largest reservoirs: height is % full, area is capacity. 196 × 64 × 76 mm, no supports. Generated on demand for any month.";
 	}
+	printBtn.addEventListener("click", () => {
+		const i = store.get().dateIndex;
+		const bytes = buildReservoirSTL(data, i, fmtMonth(data.dates[i]));
+		downloadSTL(bytes, `california-reservoirs-${data.months[i]}.stl`);
+	});
 
 	const project = (p) => proj(p);
 
@@ -229,7 +226,6 @@ export function createWood(container, data, store, tooltip) {
 
 	const api = {
 		async mount(progress) {
-			loadPrints();
 			if (!ready) {
 				progress?.(0.2, "Cutting the wood layers…");
 				ready = createWoodField(data).then((f) => {

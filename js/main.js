@@ -128,13 +128,31 @@ async function start() {
 
 	const params = new URLSearchParams(location.search);
 	const startMonth = params.get("month") ?? "2014-09"; // the 2016 prototype's storage snapshot
+	const startResRaw = params.get("res");
+	const startRes = startResRaw && data.byId.has(startResRaw.toUpperCase()) ? startResRaw.toUpperCase() : null;
 	setProgress(0.04, "Loading data…");
 	const startIndex = Math.max(0, data.months.indexOf(startMonth));
 	const store = createStore({
 		dateIndex: startIndex >= 0 ? startIndex : data.months.length - 1,
 		playing: false,
 		mode: initialMode(params),
-		selected: null,
+		selected: startRes,
+	});
+	// Keep shareable deep-link params (?mode, ?month, ?res) in sync without adding history entries.
+	let urlTimer = null;
+	store.subscribe((s, changed) => {
+		if (!changed.some((k) => k === "mode" || k === "dateIndex" || k === "selected")) return;
+		clearTimeout(urlTimer);
+		urlTimer = setTimeout(() => {
+			try {
+				const u = new URL(location.href);
+				u.searchParams.set("mode", s.mode);
+				u.searchParams.set("month", data.months[s.dateIndex]);
+				if (s.selected) u.searchParams.set("res", s.selected);
+				else u.searchParams.delete("res");
+				history.replaceState(null, "", u);
+			} catch (e) { /* ignore restricted history */ }
+		}, 120);
 	});
 
 	const tooltip = createTooltip($("#tooltip"), stage, data);

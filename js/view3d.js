@@ -1034,7 +1034,13 @@ export function createView3D(container, data, store, tooltip, audio) {
 				labels.update(sc.camera, w, h, store.get().selected ?? hovered, false, sc.controls.target, groundAt, reachScale, halves[1], avoid, vScale);
 			} else {
 				if (labelsLeft) labelsLeft.update(sc.camera, w, h, null, true);
-				labels.update(sc.camera, w, h, store.get().selected ?? hovered, false, sc.controls.target, groundAt, reachScale, null, [], vScale);
+				const cr = container.getBoundingClientRect();
+				const avoid = [];
+				for (const el of container.querySelectorAll(".dpath-text, .controls-3d")) {
+					const r = el.getBoundingClientRect();
+					if (r.width > 0 && r.height > 0) avoid.push([ r.left - cr.left - 4, r.top - cr.top - 4, r.right - cr.left + 4, r.bottom - cr.top + 4 ]);
+				}
+				labels.update(sc.camera, w, h, store.get().selected ?? hovered, false, sc.controls.target, groundAt, reachScale, null, avoid, vScale);
 			}
 
 			if (now - lastAudio > 150) {

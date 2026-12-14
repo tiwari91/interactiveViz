@@ -5,8 +5,25 @@ import { markColor, fmtMAF, fmtMonth, fmtPct } from "./scales.js";
 const TOP_N = 8;
 
 export function createSummary(el, data, store, onPick) {
-	const largest = [ ...data.reservoirs ].sort((a, b) => b.capacity - a.capacity).slice(0, TOP_N);
 	const excluded = [ ...data.floodControl.map((r) => r.name.replace(/ Dam$/, "")) ];
+	const tracked = data.reservoirs.filter((r) => r.hasData && !r.floodControl);
+	let sortBy = "largest";
+
+	function pickList(dateIndex) {
+		if (sortBy === "lowest") {
+			return [ ...tracked ]
+				.filter((r) => pctAt(r, dateIndex) !== null)
+				.sort((a, b) => pctAt(a, dateIndex) - pctAt(b, dateIndex))
+				.slice(0, TOP_N);
+		}
+		if (sortBy === "below") {
+			return [ ...tracked ]
+				.filter((r) => ofAvgAt(data, r, dateIndex) !== null)
+				.sort((a, b) => ofAvgAt(data, a, dateIndex) - ofAvgAt(data, b, dateIndex))
+				.slice(0, TOP_N);
+		}
+		return [ ...data.reservoirs ].sort((a, b) => b.capacity - a.capacity).slice(0, TOP_N);
+	}
 
 	el.innerHTML = `
 		<div>
@@ -34,17 +51,33 @@ export function createSummary(el, data, store, onPick) {
 		</div>
 		<p class="summary-note span-all js-note"></p>
 		<div class="span-all">
-			<h3>Largest reservoirs</h3>
-			<ul class="summary-list">
-				${largest.map((r) => `
-					<li><button type="button" data-id="${r.id}">
-						<span class="swatch"></span><span class="name">${r.name}</span><span class="num pct"></span>
-					</button></li>`).join("")}
-			</ul>
+			<div class="summary-list-head">
+				<h3 class="js-list-title">Largest reservoirs</h3>
+				<div class="summary-sort" role="group" aria-label="Sort reservoirs">
+					<button type="button" data-sort="largest" aria-pressed="true">Largest</button>
+					<button type="button" data-sort="lowest" aria-pressed="false">Lowest</button>
+					<button type="button" data-sort="below" aria-pressed="false">vs avg</button>
+				</div>
+			</div>
+			<ul class="summary-list"></ul>
 		</div>`;
 
-	const rows = largest.map((r) => ({ r, btn: el.querySelector(`[data-id="${r.id}"]`) }));
-	rows.forEach(({ r, btn }) => btn.addEventListener("click", () => onPick(r)));
+	const listEl = el.querySelector(".summary-list");
+	const listTitle = el.querySelector(".js-list-title");
+	const sortBtns = [ ...el.querySelectorAll(".summary-sort button") ];
+	const TITLES = { largest: "Largest reservoirs", lowest: "Lowest % full", below: "Most below average" };
+	sortBtns.forEach((b) => b.addEventListener("click", () => {
+		sortBy = b.dataset.sort;
+		sortBtns.forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+		listTitle.textContent = TITLES[sortBy];
+		render(store.get());
+	}));
+	listEl.addEventListener("click", (e) => {
+		const btn = e.target.closest("button[data-id]");
+		if (!btn) return;
+		const r = data.byId.get(btn.dataset.id);
+		if (r) onPick(r);
+	});
 
 	function render({ dateIndex, selected }) {
 		const t = data.totals[dateIndex];
@@ -85,19 +118,17 @@ export function createSummary(el, data, store, onPick) {
 		}
 		if (t.reporting < data.tracked.length) notes.push(`${data.tracked.length - t.reporting} reservoir(s) not reporting.`);
 		el.querySelector(".js-note").textContent = notes.join(" ");
-		for (const { r, btn } of rows) {
+		const items = pickList(dateIndex);
+		listEl.innerHTML = items.map((r) => {
 			const pct = pctAt(r, dateIndex);
-			const color = markColor(r, pct);
-			const sw = btn.querySelector(".swatch");
-			sw.style.background = color ?? "";
-			sw.classList.toggle("no-data", color === null);
-			sw.classList.toggle("flood", r.floodControl);
-			btn.querySelector(".pct").textContent = fmtPct(pct);
-			btn.setAttribute("aria-current", selected === r.id ? "true" : "false");
 			const oa = ofAvgAt(data, r, dateIndex);
-			btn.title = oa === null ? "" : `${fmtPct(oa)} of the average for this month`;
-			btn.setAttribute("aria-label", `${r.name}, ${pct === null ? "no data" : `${fmtPct(pct)} full`}${oa === null ? "" : `, ${fmtPct(oa)} of average`}. Show on map`);
-		}
+			const color = markColor(r, pct);
+			const swCls = `swatch${color === null ? " no-data" : ""}${r.floodControl ? " flood" : ""}`;
+			const val = sortBy === "below" && oa !== null ? `${fmtPct(oa)} avg` : fmtPct(pct);
+			const title = oa === null ? "" : `${fmtPct(oa)} of the average for this month`;
+			const aria = `${r.name}, ${pct === null ? "no data" : `${fmtPct(pct)} full`}${oa === null ? "" : `, ${fmtPct(oa)} of average`}. Show on map`;
+			return `<li><button type="button" data-id="${r.id}" aria-current="${selected === r.id}" title="${title}" aria-label="${aria}"><span class="${swCls}" style="${color ? `background:${color}` : ""}"></span><span class="name">${r.name}</span><span class="num pct">${val}</span></button></li>`;
+		}).join("");
 	}
 
 	store.subscribe((s, changed) => {

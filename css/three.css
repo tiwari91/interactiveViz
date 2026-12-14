@@ -32,6 +32,21 @@
 
 .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 
+/* In Night sky mode, use translucent dark glass chips so the toolbar never outshines the dark ocean/data. */
+.controls-3d[data-sky="night"] .chip:not([aria-pressed="true"]) {
+	background: rgb(14 22 34 / 76%);
+	border-color: rgb(255 255 255 / 18%);
+	color: #e8eef5;
+}
+.controls-3d[data-sky="night"] .chip:not([aria-pressed="true"]):hover {
+	background: rgb(22 34 52 / 88%);
+	border-color: rgb(255 255 255 / 32%);
+}
+.controls-3d[data-sky="night"] .select-chip select option {
+	background: #101926;
+	color: #e8eef5;
+}
+
 .select-chip { padding: 0 4px 0 10px; }
 
 .select-chip select { height: 30px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }

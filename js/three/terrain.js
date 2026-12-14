@@ -376,8 +376,12 @@ export function createTerrain(THREE, data, world, basins, quality) {
 	const b = new THREE.Color();
 	for (let i = 0; i < n; i++) {
 		const [ m, lon, lat ] = [ meta[i * 3], meta[i * 3 + 1], meta[i * 3 + 2] ];
+		const r = Math.floor(i / cols), c = i % cols;
+		// Feather the state highlight smoothly to 0 along the outer grid edges so the high-res
+		// California rectangle blends seamlessly into the surrounding terrain mesh.
+		const edge = Math.min(1, r / 6, (rows - 1 - r) / 6, c / 6, (cols - 1 - c) / 6);
 		const nz = fbm(lon * 9, lat * 9, 3);
-		shadeTerrain(P, mask[i] > 0.5 && m <= 0 ? 10 : m, nrm[i * 3 + 1], lon, lat, nz, soft[i], a, b);
+		shadeTerrain(P, mask[i] > 0.5 && m <= 0 ? 10 : m, nrm[i * 3 + 1], lon, lat, nz, soft[i] * edge, a, b);
 		col.set([ a.r, a.g, a.b ], i * 3);
 		colDry.set([ b.r, b.g, b.b ], i * 3);
 	}
@@ -572,7 +576,10 @@ function buildSurround(THREE, P, world) {
 			const i = r * g.cols + c;
 			const m = g.data[i];
 			const [ x, z ] = world.project([ lon, lat ]);
-			pos.set([ x, world.toY(m) - 0.35, z ], i * 3);
+			// Only recess the surround mesh where it sits underneath the detailed inner grid;
+			// outside the inner grid, keep true elevation so there is no step shadow at the border.
+			const underInner = lat <= inner.north && lat >= inner.south && lon >= inner.west && lon <= inner.east;
+			pos.set([ x, world.toY(m) - (underInner ? 0.35 : 0.04), z ], i * 3);
 			shadeTerrain(P, m, 0.95, lon, lat, fbm(lon * 4, lat * 4, 2), 0, a, b);
 			col.set([ a.r, a.g, a.b ], i * 3);
 			inside[i] = lat < inner.north - margin * dlat && lat > inner.south + margin * dlat

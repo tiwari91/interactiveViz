@@ -640,16 +640,17 @@ async function firstVisitChecks(browser, base) {
 	}
 }
 
+const MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME_EXEC = process.env.CHROME_BIN || (process.platform === "darwin" && fs.existsSync(MAC_CHROME) ? MAC_CHROME : undefined);
+const CHROME_ARGS = [ ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(/\s+/) : process.platform === "darwin" ? [ "--use-gl=angle", "--use-angle=metal" ] : [ "--use-angle=swiftshader", "--enable-unsafe-swiftshader" ]), "--ignore-gpu-blocklist", "--autoplay-policy=user-gesture-required" ];
+
 async function main() {
 	fs.mkdirSync(SHOTS, { recursive: true });
-	const server = await serve();
-	const base = `http://127.0.0.1:${server.address().port}`;
-	const browser = await chromium.launch({
-		executablePath: process.env.CHROME_BIN || undefined,
-		// GL: CHROME_ARGS if given; on a Mac the GPU through Metal (about three times faster than
-		// software GL for this scene); elsewhere SwiftShader, which runs without a GPU (CI).
-		args: [ ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(/\s+/) : process.platform === "darwin" ? [ "--use-gl=angle", "--use-angle=metal" ] : [ "--use-angle=swiftshader", "--enable-unsafe-swiftshader" ]), "--ignore-gpu-blocklist", "--autoplay-policy=user-gesture-required" ],
-	});
+	const server = process.env.SHARED_URL ? { close() {} } : await serve();
+	const base = process.env.SHARED_URL || `http://127.0.0.1:${server.address().port}`;
+	const browser = process.env.BROWSER_WS
+		? await chromium.connect(process.env.BROWSER_WS)
+		: await chromium.launch({ executablePath: CHROME_EXEC, args: CHROME_ARGS });
 	const allErrors = [];
 
 	try {
@@ -1874,16 +1875,19 @@ async function main() {
 			check("Cut file: valid SVG in mm, one group per sheet, inlays, red hairline cuts", cut.ok && cut.w === "210mm" && cut.sheets >= 5 && cut.inlays === 2 && cut.hairline, JSON.stringify(cut));
 			const [ dl ] = await Promise.all([ page.waitForEvent("download"), page.locator(".wood-cut").click() ]);
 			check("Cut file downloads named by month", dl.suggestedFilename() === "california-drought-2017-09.svg", dl.suggestedFilename());
-			// 3D print: the link gives the September model for the month, or the latest one before it.
+			// 3D print: generated on demand in the browser as a binary STL for any month on the timeline.
 			await page.waitForFunction(() => !document.querySelector(".wood-print").hidden);
 			const pr = await page.evaluate(() => {
 				const v = window.droughtViz.views.wood, ms = window.droughtViz.data.months;
 				const a = document.querySelector(".wood-print");
-				return { label: a.textContent, href: a.getAttribute("href"), mar15: v.printFor(ms.indexOf("2015-03"))?.month, first: v.printFor(0)?.month };
+				return { label: a.textContent, mar15: v.printFor(ms.indexOf("2015-03"))?.month, first: v.printFor(0)?.month };
 			});
-			check("3D print link names its month and points at that STL", pr.label === "Download 3D print, Sep 2017 (STL)" && pr.href === "assets/print/reservoirs-2017-09.stl" && pr.mar15 === "2014-09" && pr.first === "2012-09", JSON.stringify(pr));
+			check("3D print button names the active month and supports any month", pr.label === "Download 3D print, Sep 2017 (STL)" && pr.mar15 === "2015-03" && pr.first === "2011-10", JSON.stringify(pr));
 			const [ pdl ] = await Promise.all([ page.waitForEvent("download"), page.locator(".wood-print").click() ]);
-			const stl = fs.readFileSync(await pdl.path());
+			const stlPath = path.join(SHOTS, "_tmp-print.stl");
+			await pdl.saveAs(stlPath);
+			const stl = fs.readFileSync(stlPath);
+			fs.rmSync(stlPath, { force: true });
 			const tris = stl.readUInt32LE(80);
 			check("3D print downloads as a binary STL named by month", pdl.suggestedFilename() === "california-reservoirs-2017-09.stl" && tris > 1000 && stl.length === 84 + tris * 50, `${pdl.suggestedFilename()}, ${tris} triangles`);
 			await shot(page, "desktop-wood.png", "#map");

@@ -12,7 +12,7 @@ export function createSnapshots(data, basins, foamSpots) {
 	const cache = new Map();
 	const releaseOf = (r, i) => rel(r, i);
 
-	return function snapshot(i) {
+	function snapshot(i) {
 		if (cache.has(i)) return cache.get(i);
 		const levels = [];
 		const tints = [];
@@ -51,5 +51,45 @@ export function createSnapshots(data, basins, foamSpots) {
 		};
 		cache.set(i, snap);
 		return snap;
+	}
+
+	// Build a 3D snapshot from a What-If scenario (js/forecast.js) so lakes, terrain & outflows morph live.
+	snapshot.fromWhatIf = function fromWhatIf(sim) {
+		const levels = [];
+		const tints = [];
+		const visible = [];
+		const pcts = [];
+		const outlet = [];
+		const spill = [];
+		for (const b of basins.basins) {
+			const pct = sim.perReservoir.has(b.r.id) ? sim.perReservoir.get(b.r.id) : null;
+			pcts.push(pct);
+			levels.push(b.levelFor(pct));
+			tints.push(markColor(b.r, pct) ?? NO_DATA_COLOR);
+			visible.push(pct !== null && pct > 0.003);
+			const out = pct === null ? 0 : Math.min(1, Math.max(0.15, pct * 0.95));
+			const sp = pct !== null && pct > 0.9 ? smoothstep(0.9, 1.0, pct) : 0;
+			outlet.push(out);
+			spill.push(sp);
+		}
+		const foam = foamSpots.map((s) => {
+			const k = index.get(s.id);
+			return s.kind === "spill" ? spill[k] : pcts[k] === null || outlet[k] <= 0 ? 0 : 0.35 + 0.65 * outlet[k];
+		});
+		const dryness = 1 - smoothstep(0.32, 0.72, sim.statewidePct);
+		const cm = sim.endDate.getMonth();
+		return {
+			levels,
+			tints,
+			visible,
+			pcts,
+			foam,
+			outlet,
+			spill,
+			dryness,
+			gold: Math.min(1, SEASON[cm] * (0.55 + 0.6 * dryness) + dryness * 0.25),
+		};
 	};
+
+	return snapshot;
 }

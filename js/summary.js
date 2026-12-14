@@ -2,6 +2,7 @@
 import { pctAt, ofAvgAt } from "./data.js";
 import { storageOutlook } from "./forecast.js";
 import { markColor, fmtMAF, fmtMonth, fmtPct } from "./scales.js";
+import { WATERSHEDS, watershedOf } from "./three/regions.js";
 
 const TOP_N = 8;
 
@@ -11,27 +12,29 @@ export function createSummary(el, data, store, onPick) {
 	const outlook = storageOutlook(data);
 	let sortBy = "largest";
 	let query = "";
+	let basin = "all";
 
 	function pickList(dateIndex) {
 		const q = query.trim().toLowerCase();
+		const inBasin = (r) => basin === "all" || watershedOf(r) === basin;
 		if (q) {
 			return [ ...data.reservoirs ]
-				.filter((r) => r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q) || (r.county && r.county.toLowerCase().includes(q)))
+				.filter((r) => inBasin(r) && (r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q) || (r.county && r.county.toLowerCase().includes(q))))
 				.sort((a, b) => b.capacity - a.capacity);
 		}
 		if (sortBy === "lowest") {
 			return [ ...tracked ]
-				.filter((r) => pctAt(r, dateIndex) !== null)
+				.filter((r) => inBasin(r) && pctAt(r, dateIndex) !== null)
 				.sort((a, b) => pctAt(a, dateIndex) - pctAt(b, dateIndex))
 				.slice(0, TOP_N);
 		}
 		if (sortBy === "below") {
 			return [ ...tracked ]
-				.filter((r) => ofAvgAt(data, r, dateIndex) !== null)
+				.filter((r) => inBasin(r) && ofAvgAt(data, r, dateIndex) !== null)
 				.sort((a, b) => ofAvgAt(data, a, dateIndex) - ofAvgAt(data, b, dateIndex))
 				.slice(0, TOP_N);
 		}
-		return [ ...data.reservoirs ].sort((a, b) => b.capacity - a.capacity).slice(0, TOP_N);
+		return [ ...data.reservoirs ].filter(inBasin).sort((a, b) => b.capacity - a.capacity).slice(0, TOP_N);
 	}
 
 	el.innerHTML = `
@@ -74,6 +77,10 @@ export function createSummary(el, data, store, onPick) {
 					<button type="button" data-sort="below" aria-pressed="false">vs avg</button>
 				</div>
 			</div>
+			<div class="basin-filter" role="group" aria-label="Filter by watershed">
+				${WATERSHEDS.map((w) => `<button type="button" data-basin="${w.id}" aria-pressed="${w.id === "all"}">${w.label}</button>`).join("")}
+			</div>
+			<p class="basin-stat js-basin-stat" hidden></p>
 			<input type="search" class="summary-search js-search" placeholder="Filter by reservoir, county or CDEC ID…" aria-label="Filter reservoirs by name, county, or CDEC ID">
 			<ul class="summary-list"></ul>
 		</div>`;
@@ -93,6 +100,13 @@ export function createSummary(el, data, store, onPick) {
 		listTitle.textContent = query.trim() ? "Matching reservoirs" : TITLES[sortBy];
 		render(store.get());
 	});
+	const basinBtns = [ ...el.querySelectorAll(".basin-filter button") ];
+	const basinStat = el.querySelector(".js-basin-stat");
+	basinBtns.forEach((b) => b.addEventListener("click", () => {
+		basin = b.dataset.basin;
+		basinBtns.forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+		render(store.get());
+	}));
 	listEl.addEventListener("click", (e) => {
 		const btn = e.target.closest("button[data-id]");
 		if (!btn) return;
@@ -165,6 +179,16 @@ export function createSummary(el, data, store, onPick) {
 		}
 		if (t.reporting < data.tracked.length) notes.push(`${data.tracked.length - t.reporting} reservoir(s) not reporting.`);
 		el.querySelector(".js-note").textContent = notes.join(" ");
+		if (basin !== "all") {
+			const reg = tracked.filter((r) => watershedOf(r) === basin && r.series[dateIndex] !== null);
+			const stor = reg.reduce((a, r) => a + r.series[dateIndex], 0);
+			const cap = reg.reduce((a, r) => a + r.capacity, 0);
+			const wLabel = WATERSHEDS.find((w) => w.id === basin)?.label ?? basin;
+			basinStat.hidden = false;
+			basinStat.textContent = `${wLabel}: ${fmtPct(cap ? stor / cap : null)} full · ${fmtMAF(stor).replace(/ AF$/, "")} of ${fmtMAF(cap).replace(/ AF$/, "")} AF (${reg.length} reservoirs)`;
+		} else {
+			basinStat.hidden = true;
+		}
 		const items = pickList(dateIndex);
 		listEl.innerHTML = items.map((r) => {
 			const pct = pctAt(r, dateIndex);

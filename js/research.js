@@ -1,6 +1,7 @@
 // Researcher workbench: guided hydrologic case studies, live drought-era comparison table,
 // side-by-side reservoir comparison chart, CSV data exports, BibTeX/APA citations, and glossary.
 import { pctAt, ofAvgAt } from "./data.js";
+import { simulateWhatIf, waterYearSeries } from "./forecast.js";
 import { fmtAF, fmtMAF, fmtMonth, fmtMonthLong, fmtPct } from "./scales.js";
 import { DAM_TYPES, damTypeOf } from "./three/damTypes.js";
 
@@ -281,6 +282,53 @@ export function createResearchPanel(el, data, store, onFocusReservoir = () => {}
 			</div>
 		</div>
 
+		<div class="res-grid res-grid-2">
+			<div class="res-block res-whatif">
+				<div class="res-block-head">
+					<h3>4. Interactive What-If Drought Simulator</h3>
+					<span class="res-hint">Project from selected month onto the 3D terrain</span>
+				</div>
+				<div class="whatif-presets" role="group" aria-label="What-If scenario presets">
+					<button type="button" data-preset="drought">2014–16 Repeat</button>
+					<button type="button" data-preset="normal">Normal Winter</button>
+					<button type="button" data-preset="wet">2023 Atmos. Rivers</button>
+					<button type="button" data-preset="conserve">Dry + Conservation</button>
+				</div>
+				<div class="whatif-sliders">
+					<label><span>Winter snowpack <strong class="num js-wi-snow-val">100%</strong></span><input type="range" class="js-wi-snow" min="20" max="220" step="5" value="100"></label>
+					<label><span>Sierra precipitation <strong class="num js-wi-precip-val">100%</strong></span><input type="range" class="js-wi-precip" min="20" max="220" step="5" value="100"></label>
+					<label><span>Water demand <strong class="num js-wi-demand-val">0%</strong></span><input type="range" class="js-wi-demand" min="-20" max="20" step="2" value="0"></label>
+					<label><span>Horizon <strong class="num js-wi-horizon-val">12 mo</strong></span><input type="range" class="js-wi-horizon" min="3" max="24" step="1" value="12"></label>
+				</div>
+				<div class="whatif-out">
+					<div class="whatif-kpis">
+						<div><span class="eyebrow">Projected storage</span><strong class="num js-wi-pct">—</strong><span class="js-wi-maf"></span></div>
+						<div><span class="eyebrow">vs. Month avg</span><strong class="num js-wi-avg">—</strong><span class="js-wi-low"></span></div>
+					</div>
+					<svg class="whatif-svg js-wi-svg" role="img" aria-label="Projected statewide reservoir storage trajectory"></svg>
+				</div>
+				<div class="whatif-actions">
+					<button type="button" class="res-btn primary js-wi-apply" aria-pressed="false">Preview on 3D Map</button>
+					<button type="button" class="res-btn js-wi-reset" hidden>Return to CDEC data</button>
+				</div>
+			</div>
+
+			<div class="res-block res-wy">
+				<div class="res-block-head">
+					<h3>5. Water-Year Comparison (Oct → Sep)</h3>
+					<span class="res-hint">Compare every California water year on one seasonal curve</span>
+				</div>
+				<div class="wy-legend">
+					<span class="wy-key"><i class="wy-sw wy-cur"></i>Selected WY</span>
+					<span class="wy-key"><i class="wy-sw wy-2015"></i>WY 2015 (trough)</span>
+					<span class="wy-key"><i class="wy-sw wy-2023"></i>WY 2023 (wet)</span>
+					<span class="wy-key"><i class="wy-sw wy-med"></i>Median</span>
+				</div>
+				<svg class="wy-svg js-wy-svg" role="img" aria-label="California water-year storage comparison from October to September"></svg>
+				<div class="wy-chips js-wy-chips" role="group" aria-label="Jump to water year"></div>
+			</div>
+		</div>
+
 		<details class="res-glossary">
 			<summary>Hydrologic Reading Guide &amp; Methodology Glossary (Units, CDEC Sensors &amp; Data Flags)</summary>
 			<div class="res-glossary-grid">
@@ -486,9 +534,171 @@ export function createResearchPanel(el, data, store, onFocusReservoir = () => {}
 		expResBtn.textContent = r ? `Download ${r.id} CSV` : "Download Reservoir CSV";
 	}
 
+	// ---- 4. Interactive What-If Drought Simulator ----
+	const wiSnow = el.querySelector(".js-wi-snow");
+	const wiPrecip = el.querySelector(".js-wi-precip");
+	const wiDemand = el.querySelector(".js-wi-demand");
+	const wiHorizon = el.querySelector(".js-wi-horizon");
+	const wiApply = el.querySelector(".js-wi-apply");
+	const wiReset = el.querySelector(".js-wi-reset");
+	const wiSvg = d3.select(el.querySelector(".js-wi-svg"));
+	const stageEl = document.getElementById("stage");
+	let wiBanner = stageEl ? stageEl.querySelector(".whatif-banner") : null;
+	if (stageEl && !wiBanner) {
+		wiBanner = document.createElement("div");
+		wiBanner.className = "whatif-banner";
+		wiBanner.hidden = true;
+		wiBanner.innerHTML = `<span class="js-wi-btext"></span><button type="button" class="js-wi-bexit">Exit What-If</button>`;
+		stageEl.appendChild(wiBanner);
+		wiBanner.querySelector(".js-wi-bexit").addEventListener("click", () => store.set({ whatIf: null }));
+	}
+	const WI_PRESETS = {
+		drought: { snow: 30, precip: 45, demand: 6, horizon: 18 },
+		normal: { snow: 100, precip: 100, demand: 0, horizon: 12 },
+		wet: { snow: 205, precip: 175, demand: -4, horizon: 12 },
+		conserve: { snow: 50, precip: 60, demand: -18, horizon: 18 },
+	};
+	let lastSim = null;
+	function computeWhatIf(dateIndex) {
+		const snowPct = +wiSnow.value;
+		const precipPct = +wiPrecip.value;
+		const demandDelta = +wiDemand.value;
+		const horizon = +wiHorizon.value;
+		el.querySelector(".js-wi-snow-val").textContent = `${snowPct}%`;
+		el.querySelector(".js-wi-precip-val").textContent = `${precipPct}%`;
+		el.querySelector(".js-wi-demand-val").textContent = `${demandDelta > 0 ? "+" : ""}${demandDelta}%`;
+		el.querySelector(".js-wi-horizon-val").textContent = `${horizon} mo`;
+		const sim = simulateWhatIf(data, { from: dateIndex, snowPct, precipPct, demandDelta, horizon });
+		lastSim = sim;
+		el.querySelector(".js-wi-pct").textContent = `${fmtPct(sim.statewidePct)} by ${fmtMonth(sim.endDate)}`;
+		el.querySelector(".js-wi-maf").textContent = `${sim.statewideMAF.toFixed(1)}M AF`;
+		const avgEl = el.querySelector(".js-wi-avg");
+		avgEl.textContent = sim.ofAvg === null ? "—" : fmtPct(sim.ofAvg);
+		avgEl.className = `num js-wi-avg ${sim.ofAvg !== null && sim.ofAvg < 0.8 ? "below-avg" : sim.ofAvg !== null && sim.ofAvg > 1.1 ? "above-avg" : ""}`;
+		el.querySelector(".js-wi-low").textContent = `${sim.lowCount} lakes < 40%`;
+		// Mini trajectory sparkline
+		const node = wiSvg.node();
+		const w = Math.max(200, node.clientWidth || 280);
+		const h = 76;
+		wiSvg.attr("viewBox", `0 0 ${w} ${h}`).selectAll("*").remove();
+		const x = d3.scaleLinear().domain([ 0, sim.series.length - 1 ]).range([ 28, w - 10 ]);
+		const y = d3.scaleLinear().domain([ 0, 1 ]).range([ h - 14, 8 ]);
+		for (const t of [ 0.25, 0.5, 0.75, 1 ]) {
+			wiSvg.append("line").attr("class", "chart-grid").attr("x1", 28).attr("x2", w - 10).attr("y1", y(t)).attr("y2", y(t));
+		}
+		wiSvg.append("text").attr("class", "wy-axis-lbl").attr("x", 24).attr("y", y(1) + 3).attr("text-anchor", "end").text("100%");
+		wiSvg.append("text").attr("class", "wy-axis-lbl").attr("x", 24).attr("y", y(0.5) + 3).attr("text-anchor", "end").text("50%");
+		const area = d3.area().x((_, k) => x(k)).y0(y(0)).y1((d) => y(d.pct)).curve(d3.curveMonotoneX);
+		const line = d3.line().x((_, k) => x(k)).y((d) => y(d.pct)).curve(d3.curveMonotoneX);
+		wiSvg.append("path").attr("class", "whatif-area").attr("d", area(sim.series));
+		wiSvg.append("path").attr("class", "whatif-line").attr("d", line(sim.series));
+		wiSvg.append("circle").attr("class", "cmp-dot-a").attr("r", 3.5).attr("cx", x(sim.series.length - 1)).attr("cy", y(sim.statewidePct));
+		return sim;
+	}
+	function syncWhatIfUi(whatIf) {
+		const active = Boolean(whatIf);
+		wiApply.setAttribute("aria-pressed", String(active));
+		wiApply.textContent = active ? "Updating 3D Map (Live)" : "Preview on 3D Map";
+		wiReset.hidden = !active;
+		if (wiBanner) {
+			wiBanner.hidden = !active;
+			if (active) {
+				wiBanner.querySelector(".js-wi-btext").textContent = `What-If (+${whatIf.horizon} mo · ${whatIf.snowPct}% snow · ${whatIf.precipPct}% precip · ${whatIf.demandDelta > 0 ? "+" : ""}${whatIf.demandDelta}% demand) → ${fmtPct(whatIf.statewidePct)} full by ${fmtMonth(whatIf.endDate)}`;
+			}
+		}
+	}
+	for (const inp of [ wiSnow, wiPrecip, wiDemand, wiHorizon ]) {
+		inp.addEventListener("input", () => {
+			const sim = computeWhatIf(store.get().dateIndex);
+			if (store.get().whatIf) store.set({ whatIf: sim });
+		});
+	}
+	el.querySelectorAll(".whatif-presets button").forEach((b) => b.addEventListener("click", () => {
+		const p = WI_PRESETS[b.dataset.preset];
+		if (!p) return;
+		wiSnow.value = p.snow;
+		wiPrecip.value = p.precip;
+		wiDemand.value = p.demand;
+		wiHorizon.value = p.horizon;
+		const sim = computeWhatIf(store.get().dateIndex);
+		if (store.get().whatIf) store.set({ whatIf: sim });
+	}));
+	wiApply.addEventListener("click", () => {
+		if (store.get().whatIf) {
+			store.set({ whatIf: null });
+		} else {
+			const sim = computeWhatIf(store.get().dateIndex);
+			store.set({ whatIf: sim, playing: false });
+			document.getElementById("map")?.scrollIntoView({ behavior: "smooth", block: "start" });
+		}
+	});
+	wiReset.addEventListener("click", () => store.set({ whatIf: null }));
+
+	// ---- 5. Water-Year Comparison (Oct -> Sep Spaghetti Chart) ----
+	const wyData = waterYearSeries(data);
+	const wySvg = d3.select(el.querySelector(".js-wy-svg"));
+	const wyChips = el.querySelector(".js-wy-chips");
+	const WY_LABELS = [ "Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep" ];
+	wyChips.innerHTML = wyData.years.map((y) => `<button type="button" data-wy="${y.wy}">WY ${String(y.wy).slice(-2)}</button>`).join("");
+	wyChips.addEventListener("click", (e) => {
+		const b = e.target.closest("button[data-wy]");
+		if (!b) return;
+		const wy = +b.dataset.wy;
+		const entry = wyData.years.find((y) => y.wy === wy);
+		if (!entry) return;
+		// Jump to April (peak snow/spring) of that water year, or first available month.
+		const targetIdx = entry.indices[6] >= 0 ? entry.indices[6] : entry.indices.find((k) => k >= 0);
+		if (targetIdx >= 0) store.set({ dateIndex: targetIdx, playing: false });
+	});
+	function renderWaterYears(dateIndex) {
+		const d = data.dates[dateIndex];
+		const curWY = d.getMonth() >= 9 ? d.getFullYear() + 1 : d.getFullYear();
+		const curSlot = (d.getMonth() + 3) % 12;
+		wyChips.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.wy === curWY)));
+		const node = wySvg.node();
+		const w = Math.max(240, node.clientWidth || 420);
+		const h = 152;
+		wySvg.attr("viewBox", `0 0 ${w} ${h}`).selectAll("*").remove();
+		const x = d3.scaleLinear().domain([ 0, 11 ]).range([ 32, w - 12 ]);
+		const y = d3.scaleLinear().domain([ 0, 1 ]).range([ h - 22, 10 ]);
+		for (const t of [ 0.25, 0.5, 0.75, 1 ]) {
+			wySvg.append("line").attr("class", "chart-grid").attr("x1", 32).attr("x2", w - 12).attr("y1", y(t)).attr("y2", y(t));
+		}
+		wySvg.append("text").attr("class", "wy-axis-lbl").attr("x", 28).attr("y", y(1) + 3).attr("text-anchor", "end").text("100%");
+		wySvg.append("text").attr("class", "wy-axis-lbl").attr("x", 28).attr("y", y(0.5) + 3).attr("text-anchor", "end").text("50%");
+		WY_LABELS.forEach((lbl, k) => {
+			if (w < 340 && k % 2 === 1) return;
+			wySvg.append("text").attr("class", "wy-axis-lbl").attr("x", x(k)).attr("y", h - 6).attr("text-anchor", "middle").text(lbl);
+		});
+		const line = d3.line().defined((v) => v !== null).x((_, k) => x(k)).y((v) => y(v)).curve(d3.curveMonotoneX);
+		// Background water years
+		for (const yr of wyData.years) {
+			if (yr.wy === curWY || yr.wy === 2015 || yr.wy === 2023) continue;
+			wySvg.append("path").attr("class", "wy-line-bg").attr("d", line(yr.slots)).append("title").text(`WY ${yr.wy}`);
+		}
+		// Historical median
+		wySvg.append("path").attr("class", "wy-line-med").attr("d", line(wyData.median));
+		// Reference extremes: WY 2015 trough & WY 2023 atmospheric-river year
+		const y2015 = wyData.years.find((yr) => yr.wy === 2015);
+		const y2023 = wyData.years.find((yr) => yr.wy === 2023);
+		if (y2015) wySvg.append("path").attr("class", "wy-line-2015").attr("d", line(y2015.slots)).append("title").text("WY 2015 (drought trough)");
+		if (y2023) wySvg.append("path").attr("class", "wy-line-2023").attr("d", line(y2023.slots)).append("title").text("WY 2023 (atmospheric rivers)");
+		// Active water year on top
+		const yCur = wyData.years.find((yr) => yr.wy === curWY);
+		if (yCur) {
+			wySvg.append("path").attr("class", "wy-line-cur").attr("d", line(yCur.slots)).append("title").text(`WY ${curWY} (selected)`);
+			if (yCur.slots[curSlot] !== null) {
+				wySvg.append("circle").attr("class", "cmp-dot-a").attr("r", 4).attr("cx", x(curSlot)).attr("cy", y(yCur.slots[curSlot]));
+			}
+		}
+	}
+
 	function render(s) {
 		renderEras(s.dateIndex);
 		renderCompare(s.dateIndex);
+		computeWhatIf(s.dateIndex);
+		syncWhatIfUi(s.whatIf);
+		renderWaterYears(s.dateIndex);
 		updateExportLabel(s.selected);
 	}
 
@@ -497,10 +707,15 @@ export function createResearchPanel(el, data, store, onFocusReservoir = () => {}
 			cmpA = s.selected;
 			selA.value = cmpA;
 		}
-		if (changed.includes("dateIndex") || changed.includes("selected")) render(s);
+		if (changed.includes("dateIndex") || changed.includes("selected") || changed.includes("whatIf")) render(s);
 	});
 
-	const ro = new ResizeObserver(() => renderCompare(store.get().dateIndex));
+	const ro = new ResizeObserver(() => {
+		const i = store.get().dateIndex;
+		renderCompare(i);
+		computeWhatIf(i);
+		renderWaterYears(i);
+	});
 	ro.observe(cmpSvg.node());
 	render(store.get());
 	return { render };

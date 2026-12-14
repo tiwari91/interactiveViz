@@ -184,11 +184,13 @@ const MIST_VERT = `
 	void main() {
 		int k = int(aDam + 0.5);
 		float m = uMist[k];
-		float t = fract(uTime * (0.18 + 0.12 * aSeed.z) + aSeed.x);
-		vec3 p = aBase + vec3((aSeed.y - 0.5) * 2.0 * (0.4 + t), t * (0.8 + 2.2 * m), (aSeed.z - 0.5) * 2.0 * (0.4 + t));
+		float surge = smoothstep(0.6, 1.3, m);
+		float t = fract(uTime * (0.18 + 0.16 * aSeed.z + 0.1 * surge) + aSeed.x);
+		float spread = (0.45 + t) * (1.0 + 0.85 * surge);
+		vec3 p = aBase + vec3((aSeed.y - 0.5) * 2.0 * spread, t * (0.85 + 2.6 * m + 1.8 * surge), (aSeed.z - 0.5) * 2.0 * spread);
 		vec4 mv = modelViewMatrix * vec4(p, 1.0);
-		vA = (0.25 + 0.75 * m) * sin(3.14159 * t) * step(0.02, m);
-		gl_PointSize = min(48.0, uPx * (0.6 + 1.4 * m) * (0.5 + t) * 380.0 / -mv.z);
+		vA = min(1.0, (0.28 + 0.78 * m) * sin(3.14159 * t)) * step(0.02, m);
+		gl_PointSize = min(64.0, uPx * (0.65 + 1.55 * m + 0.7 * surge) * (0.5 + t) * 400.0 / -mv.z);
 		gl_Position = projectionMatrix * mv;
 	}`;
 
@@ -960,16 +962,16 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 	ribbon.renderOrder = 4;
 	ribbon.frustumCulled = false;
 
-	// Mist at each outlet (and spillway foot).
-	const perDam = quality === "high" ? 26 : 10;
+	// Mist at each outlet and a billowing spray plume at the foot of active spillways.
+	const perDam = quality === "high" ? 32 : 12;
 	const mBase = [];
 	const mDam = [];
 	const mSeed = [];
 	list.forEach((b, di) => {
 		const info = dams.info.get(b.r.id);
 		for (let k = 0; k < perDam; k++) {
-			const at = k % 3 === 2 && info.spillBottom ? info.spillBottom : info.toePoint;
-			mBase.push(at[0], at[1] + 0.2, at[2]);
+			const at = k % 2 === 1 && info.spillBottom ? info.spillBottom : info.toePoint;
+			mBase.push(at[0], at[1] + 0.22, at[2]);
 			mDam.push(di);
 			mSeed.push(Math.random(), Math.random(), Math.random());
 		}

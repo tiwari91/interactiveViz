@@ -13,7 +13,7 @@ import { createRiparian } from "./three/riparian.js";
 import { createWildlife } from "./three/wildlife.js";
 import { loadShoreModels } from "./three/shoreModels.js";
 import { createMainRivers } from "./three/mainRivers.js";
-import { createSky, applyPreset } from "./three/sky.js";
+import { createSky, applyPreset, createWeather } from "./three/sky.js";
 import { createLabels } from "./three/labels.js";
 import { createSnapshots } from "./three/snapshot.js";
 import { flyTo, poseOf, poseToPosition, replayPath } from "./three/camera.js";
@@ -65,6 +65,12 @@ export function createView3D(container, data, store, tooltip, audio) {
 			ui.links = !ui.links;
 			if (ctx) ctx.setLinks(ui.links);
 			syncControls();
+		},
+		view: (key) => {
+			if (ctx) ctx.flyView(key);
+		},
+		snap: () => {
+			if (ctx) ctx.savePng();
 		},
 		sky: (name) => {
 			ui.sky = name;
@@ -151,6 +157,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 		const wildlife = createWildlife(THREE, { basins, dams, outflow, router: outflow.router, world, riparian, shared, quality: ui.quality, shore, groundAt: terrain.patchHeight });
 		await step(0.95, "Filling lakes…");
 		const sky = createSky(THREE);
+		const weather = createWeather(THREE, ui.quality);
+		weather.uniforms.uTime = shared.uTime;
 		const maxCap = Math.max(...data.reservoirs.map((r) => r.capacity));
 		const labels = createLabels(THREE, container, basins, maxCap);
 		let labelsLeft = null;
@@ -190,7 +198,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			dams: [ dams.mesh, dams.foam.mesh ],
 			snow: [ snow.mesh ],
 		};
-		sc.scene.add(sky.mesh, land);
+		sc.scene.add(sky.mesh, weather.mesh, land);
 		let vScale = 1;
 		const NEAR_EXAG = 1.6;
 		const scaleFor = (d) => {
@@ -249,8 +257,19 @@ export function createView3D(container, data, store, tooltip, audio) {
 			terrain.setNight(nightV);
 			snow.setNight(nightV);
 			mainRivers.setNight(nightV);
+			applyWeatherFor(store.get().dateIndex, name);
 			return p;
 		};
+		function applyWeatherFor(i, skyPreset = skyName()) {
+			const sr = data.precip?.loaded ? data.precip.series.sierra : null;
+			const cm = data.calMonth[i];
+			const norm = sr?.normal?.[cm] ?? 0;
+			const mp = sr && norm >= 2.5 ? data.precip.monthPct("sierra", i) : null;
+			const storm = mp !== null ? Math.max(0, Math.min(1, (mp - 135) / 100)) : 0;
+			const t = data.totals[i];
+			const haze = storm > 0.1 ? 0 : Math.max(0, Math.min(1, ((t.ofAvg ?? 1) < 0.78 ? (0.78 - t.ofAvg) / 0.35 : 0)));
+			weather.apply(storm, haze, skyPreset, sc.scene, shared);
+		}
 		let preset = usePreset(skyName());
 
 		function applyState(state, snap) {
@@ -1257,11 +1276,25 @@ export function createView3D(container, data, store, tooltip, audio) {
 			meltRel = meltAt(i);
 			outflow.setWidths(target.outlet);
 			labels.setValues(i);
+			applyWeatherFor(i);
+		}
+		function applyWhatIf(sim) {
+			if (!sim) { setMonth(store.get().dateIndex); return; }
+			target = snapshot.fromWhatIf(sim);
+			const sFactor = sim.snowPct / 100;
+			const baseSnow = [ data.snow.north[sim.from], data.snow.central[sim.from], data.snow.south[sim.from] ];
+			snow.setTarget(baseSnow.map((v) => (v === null ? null : Math.round(v * sFactor))));
+			outflow.setWidths(target.outlet);
+			weather.apply(sim.precipPct > 140 ? (sim.precipPct - 140) / 80 : 0, sim.precipPct < 70 ? (70 - sim.precipPct) / 50 : 0, skyName(), sc.scene, shared);
 		}
 		setMonth(store.get().dateIndex);
 
 		const unsub = store.subscribe((s, changed) => {
-			if (changed.includes("dateIndex")) setMonth(s.dateIndex);
+			if (changed.includes("dateIndex")) {
+				if (s.whatIf) store.set({ whatIf: null });
+				setMonth(s.dateIndex);
+			}
+			if (changed.includes("whatIf")) applyWhatIf(s.whatIf);
 			if (changed.includes("selected")) {
 				links.setActive(s.selected);
 				const idx = basins.basins.findIndex((b) => b.r.id === s.selected);
@@ -1289,6 +1322,55 @@ export function createView3D(container, data, store, tooltip, audio) {
 			home() {
 				mover = flyTo(THREE, sc.camera, sc.controls, home(), motionMs(1200));
 				audio.whoosh();
+			},
+			// Curated postcard camera viewpoints (overview, Sierra spine, major dams, Delta, SoCal).
+			flyView(key) {
+				if (key === "overview") { this.home(); return; }
+				if (basins.byId.has(key)) { store.set({ selected: key }); focus(key); return; }
+				const VIEWS = {
+					sierra: { lon: -120.2, lat: 38.4, dist: 280, az: -0.65, polar: 1.05 },
+					delta: { lon: -121.3, lat: 37.9, dist: 240, az: 0.25, polar: 1.0 },
+					socal: { lon: -118.2, lat: 34.3, dist: 210, az: -0.2, polar: 1.0 },
+				};
+				const v = VIEWS[key];
+				if (!v) return;
+				const [ tx, tz ] = world.project([ v.lon, v.lat ]);
+				const ty = world.groundY(tx, tz) * vScale;
+				const targetPos = new THREE.Vector3(tx, ty, tz);
+				const off = new THREE.Vector3().setFromSphericalCoords(v.dist, v.polar, v.az);
+				mover = flyTo(THREE, sc.camera, sc.controls, { pos: targetPos.clone().add(off), target: targetPos }, motionMs(1200));
+				audio.whoosh();
+			},
+			// Clean annotated PNG snapshot directly from the WebGL canvas (no UI chrome).
+			savePng() {
+				sc.renderer.render(sc.scene, sc.camera);
+				const src = sc.renderer.domElement;
+				const out = document.createElement("canvas");
+				out.width = src.width;
+				out.height = src.height;
+				const g = out.getContext("2d");
+				g.drawImage(src, 0, 0);
+				const s = store.get();
+				const i = s.dateIndex;
+				const barH = Math.max(36, Math.round(out.height * 0.055));
+				g.fillStyle = "rgba(14, 22, 34, 0.82)";
+				g.fillRect(0, out.height - barH, out.width, barH);
+				g.fillStyle = "#f4f7fa";
+				const fs = Math.max(13, Math.round(barH * 0.44));
+				g.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`;
+				g.textBaseline = "middle";
+				const label = s.whatIf
+					? `California Drought Impact · What-If (+${s.whatIf.horizon} mo: ${s.whatIf.snowPct}% snow, ${s.whatIf.precipPct}% precip) · ${Math.round(s.whatIf.statewidePct * 100)}% full`
+					: `California Drought Impact · ${d3.timeFormat("%B %Y")(data.dates[i])} · ${Math.round(data.totals[i].pct * 100)}% full statewide · CDEC`;
+				g.fillText(label, 18, out.height - barH / 2);
+				const url = out.toDataURL("image/png");
+				const a = document.createElement("a");
+				a.href = url;
+				a.download = `california-drought-${s.whatIf ? "what-if" : data.months[i]}.png`;
+				document.body.appendChild(a);
+				a.click();
+				a.remove();
+				return url;
 			},
 			// Elevation profile of the river drawn below a dam: distance downstream (km) and the
 			// terrain's own DEM height (metres, ETOPO1 as the 3D ground uses it) at each point of

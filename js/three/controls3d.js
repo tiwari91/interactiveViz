@@ -23,6 +23,20 @@ export function createControls3D(stage, data, handlers) {
 		<button type="button" class="chip js-links" aria-pressed="false" title="Show every reservoir's river-gauge links (data, not rivers)">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18c4-9 12-9 16 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2.5 2.5"/><circle cx="4" cy="18" r="2"/></svg><span>Gauge links</span>
 		</button>
+		<label class="chip select-chip"><span class="sr-only">Camera viewpoint</span>
+			<select class="js-view" aria-label="Camera viewpoint">
+				<option value="">Views…</option>
+				<option value="overview">State overview</option>
+				<option value="sierra">Sierra spine</option>
+				<option value="SHA">Shasta Dam</option>
+				<option value="ORO">Oroville Spillway</option>
+				<option value="delta">Delta &amp; Aqueduct</option>
+				<option value="socal">SoCal terminus</option>
+			</select>
+		</label>
+		<button type="button" class="chip js-snap" title="Download a clean annotated PNG of this 3D view">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Zm8 3.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Save PNG</span>
+		</button>
 		<label class="chip select-chip"><span class="sr-only">Time of day</span>
 			<select class="js-sky" aria-label="Time of day">
 				${Object.entries(PRESETS).map(([ k, p ]) => `<option value="${k}">${p.label}</option>`).join("")}
@@ -59,6 +73,12 @@ export function createControls3D(stage, data, handlers) {
 	}
 	$(".js-compare").addEventListener("click", () => handlers.compare());
 	$(".js-links").addEventListener("click", () => handlers.links());
+	$(".js-view").addEventListener("change", (e) => {
+		const v = e.target.value;
+		e.target.value = "";
+		if (v && handlers.view) handlers.view(v);
+	});
+	$(".js-snap").addEventListener("click", () => { if (handlers.snap) handlers.snap(); });
 	$(".js-sky").addEventListener("change", (e) => handlers.sky(e.target.value));
 	$(".js-quality").addEventListener("change", (e) => handlers.quality(e.target.value));
 	split.querySelector(".js-compare-month").addEventListener("change", (e) => handlers.compareMonth(+e.target.value));

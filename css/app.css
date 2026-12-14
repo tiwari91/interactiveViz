@@ -184,8 +184,10 @@ body[data-mode="3d"] .stage-hint { left: auto; }
 .charts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 .chart { min-width: 0; padding: 10px 12px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .chart-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-.chart-head .panel-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chart-val { color: var(--ink); font-size: 0.75rem; white-space: nowrap; }
+.chart-head { flex-wrap: wrap; row-gap: 2px; }
+/* Titles wrap instead of being cut off ("Shasta Dam (USBR), millio…"). */
+.chart-head .panel-title { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
+.chart-val { color: var(--ink); font-size: 0.75rem; white-space: nowrap; margin-left: auto; }
 .chart-svg { display: block; width: 100%; height: 110px; overflow: visible; }
 .chart-axis line { stroke: var(--line); }
 .chart-axis text { fill: var(--ink-3); font: 400 9px var(--font-mono); }
@@ -479,3 +481,29 @@ main > .intro, main > .about, main > .exhibitions, main > .research { max-width:
 .js-cmp-table td:first-child { white-space: normal; min-width: 9em; }
 .js-cmp-table .cmp-sub { display: block; }
 .js-cmp-table th, .js-cmp-table td { padding-inline: 7px; }
+
+/* ---- Header controls: one height, one shape ---- */
+.header-actions { gap: 6px; }
+.header-actions .sound-toggle, .header-actions .theme-toggle { width: 36px; height: 36px; }
+.header-actions .sound-opts { height: 36px; }
+.sound-toggle:focus-visible, .sound-opts:focus-visible, .theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Phones: the source line under the title is hidden (the earlier theme rule re-showed it) and the
+   sound and theme buttons share the title's row, so the header is two rows, not four. */
+@media (max-width: 700px) {
+	.site-header .top-meta { display: none; }
+	.site-header { padding-block: 8px 0; }
+	.brand-logo { width: 28px; height: 28px; }
+	.top-tabs a { padding-block: 8px; }
+}
+
+/* Phones and tablets: the timeline sits right under the map, so scrubbing the months and
+   watching the lakes happen on one screen; the statewide panels follow below. */
+@media (max-width: 900px) {
+	#map.viz-card { display: flex; flex-direction: column; }
+	#map .viz-body { display: contents; }
+	#map > .toolbar { order: 0; }
+	#map .stage { order: 1; }
+	#map > .bottom-row { order: 2; border-bottom: 1px solid var(--line); }
+	#map .viz-body > .sidebar { order: 3; border-top: 0; }
+}

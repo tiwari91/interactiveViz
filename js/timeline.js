@@ -80,7 +80,9 @@ export function createTimeline(el, { dates, totals, droughtPeriods, provisional 
 		mark.append("title").text(([ k, i ]) => `${k === "Low" ? "Lowest" : "Highest"} month on record: ${fmtMonthLong(dates[i])}, ${fmtPct(totals[i].pct)} full. Click to jump.`);
 		mark.append("circle").attr("r", 3);
 		// High sits above its dot; Low sits below so it clears the drought-band labels along the top.
-		mark.append("text").attr("class", "extreme-label").attr("y", ([ k ]) => (k === "Low" ? 12 : -7)).attr("text-anchor", "middle")
+		// On a narrow track the event flags fill the space above, so only the dots (with their
+		// tooltips) are kept.
+		if (w >= 420) mark.append("text").attr("class", "extreme-label").attr("y", ([ k ]) => (k === "Low" ? 12 : -7)).attr("text-anchor", "middle")
 			.text(([ k, i ]) => `${k} ${fmtPct(totals[i].pct)}`);
 		// Key events (insights.js): small notches on the baseline under each flag; click to jump.
 		svg.selectAll(".event-mark").data(events).join("path").attr("class", "event-mark")
@@ -106,26 +108,39 @@ export function createTimeline(el, { dates, totals, droughtPeriods, provisional 
 
 	// Flags above the track, one per key event: a stem at the event's month and a label to its
 	// right or left, on one of two rows. Every combination is tried and the one with no label
-	// overlapping another label or a stem (fewest raised flags, labels to the right) wins.
+	// overlapping another label or a stem (fewest raised flags, labels to the right) wins. On a
+	// narrow track where no combination fits, the flag in the most collisions is left out (its
+	// notch on the baseline stays) until the rest fit.
 	function placeFlags(x, w) {
-		const fl = flags.map((b) => ({ b, px: x(dates[+b.dataset.index]), w: b.offsetWidth }));
+		flags.forEach((b) => (b.hidden = false));
+		let fl = flags.map((b) => ({ b, px: x(dates[+b.dataset.index]), w: b.offsetWidth }));
 		if (!fl.length) return;
 		const boxOf = (f, side) => (side ? [ f.px - f.w, f.px ] : [ f.px, f.px + f.w ]);
-		let best = null;
-		for (let c = 0; c < 4 ** fl.length; c++) {
-			const pick = fl.map((f, k) => { const o = Math.floor(c / 4 ** k) % 4; return { f, row: o >> 1, side: o & 1, box: boxOf(f, o & 1) }; });
-			let bad = 0;
-			pick.forEach((a, i) => {
-				if (a.box[0] < 0 || a.box[1] > w) bad += 3;
-				pick.forEach((b, j) => {
-					if (i === j) return;
-					if (a.row === b.row && i < j && a.box[0] < b.box[1] + 6 && b.box[0] < a.box[1] + 6) bad += 2;
-					// A raised flag's stem runs down through the lower row.
-					if (b.row > a.row && b.f.px > a.box[0] - 3 && b.f.px < a.box[1] + 3) bad += 1;
+		const solve = (list) => {
+			let best = null;
+			for (let c = 0; c < 4 ** list.length; c++) {
+				const pick = list.map((f, k) => { const o = Math.floor(c / 4 ** k) % 4; return { f, row: o >> 1, side: o & 1, box: boxOf(f, o & 1), bad: 0 }; });
+				let bad = 0;
+				pick.forEach((a, i) => {
+					if (a.box[0] < 0 || a.box[1] > w) { bad += 3; a.bad += 3; }
+					pick.forEach((b, j) => {
+						if (i === j) return;
+						if (a.row === b.row && i < j && a.box[0] < b.box[1] + 6 && b.box[0] < a.box[1] + 6) { bad += 2; a.bad += 2; b.bad += 2; }
+						// A raised flag's stem runs down through the lower row.
+						if (b.row > a.row && b.f.px > a.box[0] - 3 && b.f.px < a.box[1] + 3) { bad += 1; a.bad += 1; b.bad += 1; }
+					});
 				});
-			});
-			const cost = bad * 100 + pick.reduce((n, a) => n + a.row * 3 + a.side, 0);
-			if (!best || cost < best.cost) best = { cost, pick };
+				const cost = bad * 100 + pick.reduce((n, a) => n + a.row * 3 + a.side, 0);
+				if (!best || cost < best.cost) best = { cost, pick };
+			}
+			return best;
+		};
+		let best = solve(fl);
+		while (best.cost >= 100 && fl.length > 1) {
+			const worst = best.pick.reduce((m, a) => (a.bad >= m.bad ? a : m));
+			worst.f.b.hidden = true;
+			fl = fl.filter((f) => f !== worst.f);
+			best = solve(fl);
 		}
 		for (const a of best.pick) {
 			a.f.b.style.left = `${a.f.px}px`;

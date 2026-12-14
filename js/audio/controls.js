@@ -23,7 +23,7 @@ export function initSoundControls(root, audio, onEnable) {
 	if (typeof saved.volume === "number") audio.setVolume(saved.volume);
 	root.innerHTML = `
 		<button type="button" class="sound-toggle" aria-pressed="false" aria-label="Turn sound on">${ICON_OFF}</button>
-		<button type="button" class="sound-opts" hidden aria-expanded="false" aria-label="Show sound settings" title="Sound settings">▾</button>
+		<button type="button" class="sound-opts" hidden aria-expanded="false" aria-label="Show sound settings" title="Sound settings"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg></button>
 		<div class="sound-pop" hidden>
 			<div class="sound-pop-head">
 				<label for="sound-volume">Volume</label>

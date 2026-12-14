@@ -1082,11 +1082,29 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 	}
 
 	// True when a point is on or beside a spillway chute.
+	// Trees and wildlife ask this for every candidate point, so each chute keeps a bounding box of
+	// its centreline and is skipped unless the point is inside it (plus the width and pad).
+	let chuteBoxes = null;
 	function nearChute(x, z, pad = 0.8) {
-		for (const st of strips) {
-			if (st.kind !== KIND.CHUTE) continue;
-			const w = st.shape() + pad;
-			for (const p of st.centre) if (Math.hypot(p[0] - x, p[2] - z) < w) return true;
+		if (!chuteBoxes) {
+			chuteBoxes = strips.filter((st) => st.kind === KIND.CHUTE).map((st) => {
+				let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+				for (const p of st.centre) {
+					x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]);
+					z0 = Math.min(z0, p[2]); z1 = Math.max(z1, p[2]);
+				}
+				return { st, half: st.shape(), x0, x1, z0, z1 };
+			});
+		}
+		for (const c of chuteBoxes) {
+			const w = c.half + pad;
+			if (x < c.x0 - w || x > c.x1 + w || z < c.z0 - w || z > c.z1 + w) continue;
+			const w2 = w * w;
+			for (const p of c.st.centre) {
+				const dx = p[0] - x;
+				const dz = p[2] - z;
+				if (dx * dx + dz * dz < w2) return true;
+			}
 		}
 		return false;
 	}

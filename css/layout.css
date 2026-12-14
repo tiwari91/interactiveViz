@@ -118,17 +118,21 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 16px; }
 .sound-opts {
 	display: inline-grid;
 	place-items: center;
-	width: 24px;
-	height: 36px;
-	margin-left: -4px;
+	width: 26px;
+	height: 40px;
+	margin-left: -1px;
+	padding: 0;
 	border: 1px solid var(--line);
-	border-radius: var(--radius, 8px);
+	border-radius: 0 var(--radius, 8px) var(--radius, 8px) 0;
 	background: var(--surface);
 	color: var(--ink-3);
-	font-size: 0.72rem;
 	cursor: pointer;
 }
-.sound-opts:hover, .sound-opts[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); }
+.sound-opts svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.15s; }
+.sound-opts[aria-expanded="true"] svg { transform: rotate(180deg); }
+/* Sound on: the toggle and its settings caret read as one split button. */
+.sound:has(.sound-opts:not([hidden])) .sound-toggle { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.sound-opts:hover, .sound-opts[aria-expanded="true"] { color: var(--accent); border-color: var(--accent); position: relative; z-index: 1; }
 .sound-opts[hidden] { display: none; }
 
 .sound-pop {

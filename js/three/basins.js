@@ -23,14 +23,47 @@ export function createBasins(data, world) {
 	// Height of the carved surface at a world point, or null if no basin touches it.
 	// Overlapping basins combine continuously: every carve adds its cut, and the
 	// highest raise (rim/abutment) wins, so there are no steps where they meet.
+	// Terrain, water, dams, trees and wildlife ask this for hundreds of thousands of points, so
+	// the basins are bucketed on a coarse grid by their reach box: each query looks at the one or
+	// two basins near the point instead of all of them (same order, so the same result).
+	const CELL = 2;
+	let gx0 = Infinity;
+	let gz0 = Infinity;
+	let gx1 = -Infinity;
+	let gz1 = -Infinity;
+	for (const b of basins) {
+		gx0 = Math.min(gx0, b.cx - b.reach);
+		gz0 = Math.min(gz0, b.cz - b.reach);
+		gx1 = Math.max(gx1, b.cx + b.reach);
+		gz1 = Math.max(gz1, b.cz + b.reach);
+	}
+	const cols = basins.length ? Math.floor((gx1 - gx0) / CELL) + 1 : 0;
+	const rows = basins.length ? Math.floor((gz1 - gz0) / CELL) + 1 : 0;
+	const grid = Array.from({ length: cols * rows }, () => []);
+	for (const b of basins) {
+		const c0 = Math.floor((b.cx - b.reach - gx0) / CELL);
+		const c1 = Math.floor((b.cx + b.reach - gx0) / CELL);
+		const r0 = Math.floor((b.cz - b.reach - gz0) / CELL);
+		const r1 = Math.floor((b.cz + b.reach - gz0) / CELL);
+		for (let rr = r0; rr <= r1; rr++) for (let cc = c0; cc <= c1; cc++) grid[rr * cols + cc].push(b);
+	}
+	const near = (x, z) => {
+		const cc = Math.floor((x - gx0) / CELL);
+		const rr = Math.floor((z - gz0) / CELL);
+		// (a point that is not a number yet, as during some camera moves, is in no basin, as before)
+		return cc >= 0 && rr >= 0 && cc < cols && rr < rows ? grid[rr * cols + cc] : [];
+	};
+
 	function surfaceAt(x, z) {
+		const cand = near(x, z);
+		if (!cand.length) return null;
 		let orig = null;
 		let cut = 0;
 		let raise = 0;
 		let lead = null;
 		let leadDelta = 0;
 		let w = 0;
-		for (const b of basins) {
+		for (const b of cand) {
 			if (Math.abs(x - b.cx) > b.reach || Math.abs(z - b.cz) > b.reach) continue;
 			const [ u, v ] = b.toLocal(x, z);
 			if (u < b.extent.u[0] || u > b.extent.u[1] || v < b.extent.v[0] || v > b.extent.v[1]) continue;

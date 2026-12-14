@@ -97,7 +97,7 @@
 	color: #e8eef5;
 }
 
-.select-chip { padding: 0 4px 0 10px; }
+.select-chip { padding: 0 8px 0 10px; }
 
 .select-chip select { height: 30px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 

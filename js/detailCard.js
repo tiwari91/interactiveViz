@@ -21,17 +21,61 @@ export function createDetailCard(stage, data, store, sound) {
 		<h3 class="detail-title"></h3>
 		<svg class="detail-dam" role="img"></svg>
 		<dl class="detail-grid"></dl>
-		<svg class="detail-spark" aria-hidden="true"></svg>
+		<svg class="detail-spark" role="slider" tabindex="0" aria-label="Storage history; click or drag to jump to any month"></svg>
 		<div class="detail-sound">
 			<span class="detail-sound-label">Dam sound</span>
 			<span class="detail-meter" aria-hidden="true"><span></span></span>
 			<span class="num detail-sound-val"></span>
 			<button type="button" class="detail-listen" aria-pressed="false">Listen</button>
 		</div>
+		<div class="detail-nav">
+			<button type="button" class="detail-step" data-dir="-1" aria-label="Previous reservoir">‹ Prev</button>
+			<button type="button" class="detail-share" aria-label="Copy link to this reservoir">Copy link</button>
+			<button type="button" class="detail-step" data-dir="1" aria-label="Next reservoir">Next ›</button>
+		</div>
 		<p class="detail-note"></p>`;
 	stage.appendChild(el);
 	const drawScene = createDamScene(el.querySelector(".detail-dam"));
 	el.querySelector(".detail-close").addEventListener("click", () => store.set({ selected: null }));
+	const orderedIds = [ ...data.reservoirs ].filter((r) => r.hasData).sort((a, b) => b.capacity - a.capacity).map((r) => r.id);
+	el.querySelectorAll(".detail-step").forEach((btn) => btn.addEventListener("click", () => {
+		const cur = store.get().selected;
+		const idx = orderedIds.indexOf(cur);
+		if (idx < 0) return;
+		const next = orderedIds[(idx + +btn.dataset.dir + orderedIds.length) % orderedIds.length];
+		store.set({ selected: next });
+	}));
+	const shareBtn = el.querySelector(".detail-share");
+	let shareTimer = null;
+	shareBtn.addEventListener("click", async () => {
+		const s = store.get();
+		const u = new URL(location.href);
+		u.searchParams.set("mode", s.mode);
+		u.searchParams.set("month", data.months[s.dateIndex]);
+		if (s.selected) u.searchParams.set("res", s.selected);
+		try { await navigator.clipboard.writeText(u.toString()); } catch (e) { /* clipboard optional */ }
+		shareBtn.textContent = "Copied";
+		clearTimeout(shareTimer);
+		shareTimer = setTimeout(() => { shareBtn.textContent = "Copy link"; }, 1400);
+	});
+	// Scrubbable sparkline: click or drag across the 15-year chart to jump the timeline to that month.
+	const sparkEl = el.querySelector(".detail-spark");
+	let scrubbing = false;
+	const jumpSpark = (e) => {
+		const rect = sparkEl.getBoundingClientRect();
+		if (!rect.width) return;
+		const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+		const idx = Math.round(frac * (data.dates.length - 1));
+		if (idx !== store.get().dateIndex) store.set({ dateIndex: idx, playing: false });
+	};
+	sparkEl.addEventListener("pointerdown", (e) => {
+		scrubbing = true;
+		sparkEl.setPointerCapture?.(e.pointerId);
+		jumpSpark(e);
+	});
+	sparkEl.addEventListener("pointermove", (e) => { if (scrubbing) jumpSpark(e); });
+	sparkEl.addEventListener("pointerup", () => { scrubbing = false; });
+	sparkEl.addEventListener("pointercancel", () => { scrubbing = false; });
 	const listen = el.querySelector(".detail-listen");
 	listen.addEventListener("click", async () => {
 		const id = store.get().selected;

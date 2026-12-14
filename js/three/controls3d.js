@@ -93,13 +93,18 @@ export function createControls3D(stage, data, handlers) {
 	});
 	setFrac(0.5);
 
+	const stageRoot = stage.closest?.("#stage") || stage.parentElement || stage;
 	return {
 		show(on) {
 			bar.hidden = !on;
-			if (!on) split.hidden = true;
+			if (!on) {
+				split.hidden = true;
+				delete stageRoot.dataset.sky;
+			}
 		},
 		setState({ replaying, comparing, links, sky, quality, compareIndex, dateIndex, follow }) {
 			bar.dataset.sky = sky;
+			if (!bar.hidden) stageRoot.dataset.sky = sky;
 			$(".js-follow").setAttribute("aria-pressed", String(Boolean(follow)));
 			$(".js-links").setAttribute("aria-pressed", String(Boolean(links)));
 			$(".js-replay").setAttribute("aria-pressed", String(replaying));

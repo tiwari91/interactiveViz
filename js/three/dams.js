@@ -203,9 +203,23 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 		})();
 		const scale = Math.max(0.6, hw / 4);
 
-		// Powerhouse at the toe.
+		// Powerhouse at the toe: main turbine hall, rooftop parapet & crane housing, plus transformer bay.
 		const [ phx, phz ] = bs.toWorld(mu - toe - 0.55 * scale, mv + hw * 0.25);
-		B.box([ phx, groundAt(mu - toe - 0.55 * scale, mv + hw * 0.25) - 0.05, phz ], ev, down, 0.9 * scale, 0.5 * scale, 0.55 * scale, C.house, C.roof);
+		const phy = groundAt(mu - toe - 0.55 * scale, mv + hw * 0.25) - 0.05;
+		B.box([ phx, phy, phz ], ev, down, 0.92 * scale, 0.52 * scale, 0.52 * scale, C.house, C.roof);
+		// Rooftop parapet trim & raised turbine crane penthouse
+		B.box([ phx, phy + 0.52 * scale, phz ], ev, down, 0.96 * scale, 0.56 * scale, 0.06 * scale, C.parapet, C.roof);
+		const [ crx, crz ] = bs.toWorld(mu - toe - 0.52 * scale, mv + hw * 0.25 - 0.14 * scale);
+		B.box([ crx, phy + 0.58 * scale, crz ], ev, down, 0.42 * scale, 0.26 * scale, 0.16 * scale, C.parapet, C.roof);
+		// Downstream transformer / switchyard annex
+		const [ tbx, tbz ] = bs.toWorld(mu - toe - 0.88 * scale, mv + hw * 0.25 + 0.18 * scale);
+		B.box([ tbx, phy, tbz ], ev, down, 0.46 * scale, 0.24 * scale, 0.26 * scale, C.chute, C.road);
+		// Embankment dams get a concrete intake/control tower near the upstream crest.
+		if (!concrete) {
+			const [ itx, itz ] = bs.toWorld(mu + 0.35 * scale, mv - hw * 0.28);
+			const ity = Math.min(crest - 0.1, groundAt(mu + 0.35 * scale, mv - hw * 0.28));
+			B.box([ itx, ity, itz ], ev, down, 0.24 * scale, 0.24 * scale, Math.max(0.5 * scale, crest - ity + 0.35 * scale), C.parapet, C.roof);
+		}
 
 		let spillTop;
 		let spillBottom;

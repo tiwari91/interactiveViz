@@ -47,6 +47,56 @@
 	color: #e8eef5;
 }
 
+/* Detail card interactive sparkline & prev/next/share footer */
+.detail-spark { cursor: ew-resize; touch-action: none; }
+.detail-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 10px 0 6px; }
+.detail-nav button {
+	flex: 1;
+	padding: 5px 8px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--surface-2);
+	color: var(--ink);
+	font: 500 0.74rem/1.2 var(--font-body);
+	cursor: pointer;
+}
+.detail-nav button:hover { border-color: var(--ink-3); }
+
+/* Cohesive Night-mode glass styling for the Detail Card and bottom stage dock */
+#stage[data-sky="night"] .detail-card {
+	background: rgb(14 22 34 / 86%);
+	border-color: rgb(255 255 255 / 16%);
+	color: #eef3f9;
+	backdrop-filter: blur(10px);
+	-webkit-backdrop-filter: blur(10px);
+}
+#stage[data-sky="night"] .detail-card .detail-kicker,
+#stage[data-sky="night"] .detail-card dt,
+#stage[data-sky="night"] .detail-card .detail-note,
+#stage[data-sky="night"] .detail-card .detail-sound-label,
+#stage[data-sky="night"] .detail-card .spark-year,
+#stage[data-sky="night"] .detail-card .spark-cap { color: #a7b7ca; fill: #a7b7ca; }
+#stage[data-sky="night"] .detail-card .detail-close,
+#stage[data-sky="night"] .detail-card .detail-listen,
+#stage[data-sky="night"] .detail-card .detail-nav button {
+	background: rgb(255 255 255 / 8%);
+	border-color: rgb(255 255 255 / 18%);
+	color: #eef3f9;
+}
+#stage[data-sky="night"] .detail-card .detail-listen[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+#stage[data-sky="night"] .stage-dock .stage-btn:not([aria-pressed="true"]),
+#stage[data-sky="night"] .stage-dock .mode-switch {
+	background: rgb(14 22 34 / 80%);
+	border-color: rgb(255 255 255 / 18%);
+	color: #e8eef5;
+}
+#stage[data-sky="night"] .stage-dock .mode-switch button:not([aria-pressed="true"]) { color: #c7d4e3; }
+#stage[data-sky="night"] .stage-dock .zoom-list {
+	background: rgb(14 22 34 / 92%);
+	border-color: rgb(255 255 255 / 18%);
+	color: #e8eef5;
+}
+
 .select-chip { padding: 0 4px 0 10px; }
 
 .select-chip select { height: 30px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }

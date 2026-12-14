@@ -97,6 +97,18 @@ All counts and date ranges on the page are computed from these files; none is ha
     24 March 2026 terminated what remained of it
     (https://www.gov.ca.gov/wp-content/uploads/2026/03/SOE-Termination-Proclamation_For-Print.-FORMATTED-3-23-26.pdf).
     The band uses March 2023, when the drought orders were lifted after the wet winter, as the end of the drought.
+- `data/precip_monthly.json` (built by `scripts/fetch_precip.py`): monthly precipitation at DWR's three Sierra
+  precipitation indexes, CDEC 8SI (Northern Sierra 8-Station), 5SI (San Joaquin 5-Station) and 6SI (Tulare 6-Station),
+  sensor 2, duration `M` (the month's total, inches). The average for each calendar month is the mean over water years
+  1991-2020 from the same series (8SI comes to 53.2 in a year, as DWR publishes). **Water year to date** is the sum of
+  the months since October against the same months' averages; a missing month makes it unknown from then on, never
+  filled in. The page shows the three indexes added together ("Sierra") in the summary and the Analysis charts.
+- **Storage outlook** (`js/forecast.js`, computed in the browser): from the latest month, each past year's change in
+  statewide % full over the next six months is applied to today's value; years whose water-year-to-date precipitation
+  was closest to this year's count more. The page shows the middle path and the 5th-95th percentile band, capped at the
+  fullest the state has been in each calendar month. Tested on every past month with at least four earlier years, six
+  months ahead the middle line was off by about 9 points of capacity on average and the real value fell inside the band
+  about 4 times in 5. It is an outlook from the record, not a weather forecast.
 - `data/snowpack_monthly.json` (built by `scripts/fetch_snow.py`): snowpack as **% of the April 1 average**,
   statewide and for CDEC's North / Central / South Sierra sections, one value per month from October 2011 to the last
   storage month. How it is made, mirroring CDEC's *Daily Statewide Summary of Snow Water Content*:
@@ -182,6 +194,8 @@ Refresh the data:
   The end defaults to the last day of the previous month, and trailing months that fewer than 80% of reservoirs
   have filed are dropped, so the series ends on the latest complete month.
 - `python3 scripts/fetch_elevation.py`: NOAA ETOPO1 elevation grids via ERDDAP (public domain).
+- `python3 scripts/fetch_precip.py`: CDEC precipitation indexes → `data/precip_monthly.json` (run after `fetch_cdec.py`;
+  it ends at the last storage month). Takes under a minute.
 - `python3 scripts/fetch_snow.py`: CDEC snow pillows → `data/snowpack_monthly.json` (run after `fetch_cdec.py`; it
   ends at the last storage month). Takes about six minutes.
 

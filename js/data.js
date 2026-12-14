@@ -45,7 +45,7 @@ export function fillGaps(series) {
 }
 
 export async function loadData(base = "data/") {
-	const [ topo, sites, meta, links, storage, flows, droughts, snowRaw ] = await Promise.all([
+	const [ topo, sites, meta, links, storage, flows, droughts, snowRaw, precipRaw ] = await Promise.all([
 		d3.json(`${base}ca.json`),
 		d3.csv(`${base}reservoir_filtered_data.csv`),
 		d3.csv(`${base}reservoir_meta.csv`),
@@ -54,6 +54,7 @@ export async function loadData(base = "data/") {
 		d3.csv(`${base}river_flow_monthly.csv`),
 		d3.csv(`${base}drought_periods.csv`),
 		d3.json(`${base}snowpack_monthly.json`).catch(() => null),
+		d3.json(`${base}precip_monthly.json`).catch(() => null),
 	]);
 
 	const months = Array.from(new Set(storage.map((d) => d.date))).sort();
@@ -198,13 +199,31 @@ export async function loadData(base = "data/") {
 		}
 	}
 
+	// Precipitation (scripts/fetch_precip.py): monthly inches at the three Sierra indexes and their
+	// sum, the 1991-2020 average for each calendar month, and the water year to date as % of average.
+	const precip = { loaded: Boolean(precipRaw), normalPeriod: precipRaw?.normal_period ?? "", series: {} };
+	{
+		const at = new Map((precipRaw?.months ?? []).map((m, k) => [ m, k ]));
+		const line = (src, name, station) => {
+			const pick = (arr) => months.map((m) => { const k = at.get(m); const v = k === undefined ? null : arr?.[k]; return v === null || v === undefined ? null : v; });
+			return { name, station, inches: pick(src?.inches), wytd: pick(src?.wytd_pct), normal: src?.normal_in ?? [], wyNormal: src?.water_year_normal_in ?? null };
+		};
+		precip.series.sierra = line(precipRaw?.sierra, "Sierra, three indexes", "8SI+5SI+6SI");
+		for (const [ key, src ] of Object.entries(precipRaw?.indexes ?? {})) precip.series[key] = line(src, src.name, src.station);
+		// The month's total against its own average, % (null when either is missing).
+		precip.monthPct = (key, i) => {
+			const s = precip.series[key], v = s?.inches[i], n = s?.normal[calMonth[i]];
+			return v === null || v === undefined || !n ? null : (100 * v) / n;
+		};
+	}
+
 	const counties = topojson.feature(topo, topo.objects.counties);
 	const outline = topojson.merge(topo, topo.objects.counties.geometries);
 	const countyMesh = topojson.mesh(topo, topo.objects.counties, (a, b) => a !== b);
 
 	return {
 		months, dates, calMonth, avgYears, reservoirs, byId, tracked, floodControl, noData, provisional, droughtPeriods,
-		gauges: [ ...gauges.values() ], links: linkList, totals, snow, counties, outline, countyMesh,
+		gauges: [ ...gauges.values() ], links: linkList, totals, snow, precip, counties, outline, countyMesh,
 	};
 }
 

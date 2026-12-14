@@ -384,6 +384,57 @@ async function zoomChecks(page) {
 
 // Snowpack layer: processed CDEC data on the page, the summary figure, the 3D snow cover and
 // its toggle, and meltwater pulses only in the melt months.
+async function precipOutlookChecks(page) {
+	const J = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "precip_monthly.json"), "utf8"));
+	const n8 = J.indexes.north;
+	check("Precipitation data: three Sierra indexes, monthly from October 2011, 8SI averaging about 53 in a year (as DWR publishes)",
+		J.months[0] === "2011-10" && Object.keys(J.indexes).join() === "north,sanjoaquin,tulare" && Math.abs(n8.water_year_normal_in - 53.2) < 1.5 && n8.inches.length === J.months.length,
+		`${J.months.length} months, 8SI ${n8.water_year_normal_in} in`);
+	const samples = [];
+	for (const m of [ "2015-03", "2017-04", "2021-09" ]) {
+		await setState(page, { dateIndex: await monthIndex(page, m) });
+		const shown = await page.locator(".js-rain").innerText();
+		const want = J.sierra.wytd_pct[J.months.indexOf(m)];
+		samples.push({ m, want, shown, ok: shown === `${Math.round(want)}%` });
+	}
+	check("Precipitation, water year to date, matches the JSON in the summary for sample months", samples.every((x) => x.ok), samples.map((x) => `${x.m} ${x.want} -> ${x.shown}`).join("; "));
+	check("Water year 2017 was far wetter than 2021 by the Sierra indexes", samples[1].want > 150 && samples[2].want < 60, samples.map((x) => x.want).join(" / "));
+	const o = await page.evaluate(async () => {
+		const { storageOutlook } = await import("./js/forecast.js");
+		const d = window.droughtViz.data, q = storageOutlook(d);
+		const top = Array(12).fill(0);
+		d.totals.forEach((t, i) => { if (t.reporting) top[d.calMonth[i]] = Math.max(top[d.calMonth[i]], t.pct); });
+		return { n: q?.analogs.length, steps: q?.steps.map((s) => ({ m: s.date.getMonth(), lo: s.lo, mid: s.median, hi: s.hi })), top, lastM: d.calMonth[d.totals.length - 1] };
+	});
+	check("Storage outlook: six months from the last month, from at least ten past years, ordered low <= middle <= high and never above the fullest that month has been",
+		o.n >= 10 && o.steps.length === 6 && o.steps.every((s, k) => s.m === (o.lastM + k + 1) % 12 && s.lo <= s.mid && s.mid <= s.hi && s.hi <= o.top[s.m] + 1e-9 && s.lo >= 0),
+		JSON.stringify(o.steps?.map((s) => [ s.m, +s.lo.toFixed(2), +s.mid.toFixed(2), +s.hi.toFixed(2) ])));
+	await setState(page, { dateIndex: await monthIndex(page, "2015-03") });
+	const pastHidden = await page.locator(".js-outlook").isHidden();
+	const lastIdx = await page.evaluate(() => window.droughtViz.data.totals.length - 1);
+	await setState(page, { dateIndex: lastIdx });
+	const latest = await page.locator(".js-outlook").innerText();
+	check("The summary shows the outlook on the latest month only", pastHidden && /^Outlook: about \d+% by .+, \d+% by .+ \(likely \d+%–\d+%\)$/.test(latest), latest);
+	check("The outlook chart draws its range and middle line", (await page.locator('[data-chart="outlook"] .outlook-band').count()) === 1 && (await page.locator('[data-chart="outlook"] .outlook-line').count()) === 1);
+	// The guided tour: every stop moves the timeline, its text has real numbers, the keys move through it.
+	await page.evaluate(() => window.droughtViz.tour.start());
+	const tour = [];
+	const n = await page.evaluate(() => window.droughtViz.tour.stops.length);
+	for (let k = 0; k < n; k++) {
+		tour.push(await page.evaluate(() => ({ at: window.droughtViz.tour.at, i: window.droughtViz.store.get().dateIndex, want: window.droughtViz.tour.stops[window.droughtViz.tour.at].i, text: document.querySelector(".tour-text").textContent, step: document.querySelector(".tour-step").textContent })));
+		if (k < n - 1) await page.keyboard.press("ArrowRight");
+	}
+	const months = tour.map((x) => x.i);
+	check("Guided tour: six or more stops in time order, each moving the timeline to its month, with no missing numbers",
+		n >= 6 && tour.every((x, k) => x.at === k && x.i === x.want && x.step === `Stop ${k + 1} of ${n}` && x.text.length > 60 && !/undefined|NaN|null/.test(x.text)) && months.every((m, k) => k === 0 || m >= months[k - 1]),
+		tour.map((x) => `${x.i}:${x.text.slice(0, 40)}`).join(" | "));
+	check("Guided tour: the last stop ends on the latest month with the outlook", months[n - 1] === lastIdx && /outlook from the record/.test(tour[n - 1].text), tour[n - 1].text.slice(0, 160));
+	await page.keyboard.press("ArrowLeft");
+	const back = await page.evaluate(() => window.droughtViz.tour.at);
+	await page.keyboard.press("Escape");
+	check("Guided tour: the left arrow goes back and Escape ends it", back === n - 2 && (await page.locator(".tour-card").count()) === 0, `back to ${back}`);
+}
+
 async function snowChecks(page) {
 	const J = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "snowpack_monthly.json"), "utf8"));
 	const ym = (m) => +m.slice(0, 4) * 12 + +m.slice(5, 7) - 1;
@@ -731,8 +782,9 @@ async function main() {
 			await page.evaluate((q) => document.querySelector(q).click(), ".event-btn[data-event=\"oroville\"]");
 			check("A key event jumps the timeline to its month", (await stateOf(page)).dateIndex === ev[1].i);
 			const pts = await page.evaluate(() => [ ...document.querySelectorAll(".chart-svg") ].map((el) => +el.dataset.points));
-			const want = await page.evaluate(() => { const d = window.droughtViz.data; const big = d.tracked.reduce((a, r) => (r.capacity > a.capacity ? r : a)); return [ d.dates.length, d.totals.filter((t) => t.ofAvg !== null).length, big.series.filter((v) => v !== null).length, d.snow.statewide.filter((v) => v !== null).length ]; });
-			check("Charts plot one point per month of data (snowpack: one per month with data)", JSON.stringify(pts) === JSON.stringify(want), `${pts} vs ${want}`);
+			const want = await page.evaluate(() => { const d = window.droughtViz.data; const big = d.tracked.reduce((a, r) => (r.capacity > a.capacity ? r : a)); return [ d.dates.length, d.totals.filter((t) => t.ofAvg !== null).length, big.series.filter((v) => v !== null).length, d.snow.statewide.filter((v) => v !== null).length, ...(d.precip.loaded ? [ d.precip.series.sierra.wytd.filter((v) => v !== null).length ] : []), d.totals.slice(-24).filter((t) => t.reporting).length ]; });
+			check("Charts plot one point per month of data (snowpack and precipitation: one per month with data; the outlook chart its last two years)", JSON.stringify(pts) === JSON.stringify(want), `${pts} vs ${want}`);
+			await precipOutlookChecks(page);
 			await snowChecks(page);
 			await droughtChecks(page);
 			await setState(page, { dateIndex: 0, playing: true });

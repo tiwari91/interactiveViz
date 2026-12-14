@@ -221,7 +221,7 @@ export function createResearchPanel(el, data, store, onFocusReservoir = () => {}
 		<div class="res-block">
 			<div class="res-block-head">
 				<h3>1. Guided Hydrologic Case Studies</h3>
-				<span class="res-hint">Click any scenario to sync the 2D/3D map, timeline, and selected reservoir</span>
+				<span class="res-hint">Click any scenario to sync the 2D/3D map, timeline, and selected reservoir <button type="button" class="res-tour js-tour">Take the guided tour</button></span>
 			</div>
 			<div class="res-presets js-presets"></div>
 			<p class="res-preset-note js-preset-note" aria-live="polite"></p>
@@ -295,6 +295,14 @@ export function createResearchPanel(el, data, store, onFocusReservoir = () => {}
 				<div>
 					<h4>April 1 Snowpack (% of Average)</h4>
 					<p>Sierra Nevada snowpack normally peaks around April 1 and acts as California's frozen reservoir. Values come from CDEC snow-pillow Snow Water Equivalent (SWE, sensor 3) divided by station April 1 normals.</p>
+				</div>
+				<div>
+					<h4>Precipitation Indexes (Water Year to Date)</h4>
+					<p>DWR's Northern Sierra 8-Station, San Joaquin 5-Station and Tulare 6-Station indexes (CDEC 8SI, 5SI, 6SI, monthly totals). The page adds the months since October (the start of California's water year) and compares them with the same months' ${data.precip?.normalPeriod || "1991–2020"} average.</p>
+				</div>
+				<div>
+					<h4>Storage Outlook</h4>
+					<p>From the latest month, each past year's change over the next six months is applied to today's storage; years whose precipitation so far was like this year's count more. The middle line and the 5th–95th percentile band are an outlook from the record, not a weather forecast. Tested on past months, six months ahead it was off by about 9 points of capacity on average.</p>
 				</div>
 				<div>
 					<h4>Flood-Control Basins Excluded from Totals</h4>

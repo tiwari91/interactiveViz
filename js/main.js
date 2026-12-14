@@ -18,6 +18,7 @@ import { initSoundControls } from "./audio/controls.js";
 import { createWood } from "./wood/viewWood.js";
 import { createProjection } from "./projection.js";
 import { createWelcome } from "./welcome.js";
+import { createTour } from "./tour.js";
 import { createHands } from "./hands.js";
 
 // On a phone the legend folds away behind "Legend", so the map is near the top of the screen;
@@ -325,11 +326,13 @@ async function start() {
 	});
 	window.droughtViz_linkFor = linkFor;
 	// First visit only, and not for a shared link that already points at a month or a reservoir.
-	const welcome = createWelcome(stage, store, data, { skip: params.has("month") || params.has("res") });
+	const tour = createTour(stage, data, store, views);
+	document.querySelectorAll(".js-tour").forEach((b) => b.addEventListener("click", () => { $("#map").scrollIntoView({ behavior: "smooth", block: "start" }); tour.start(); }));
+	const welcome = createWelcome(stage, store, data, { skip: params.has("month") || params.has("res"), onTour: () => tour.start() });
 	document.body.dataset.ready = "true";
 
 	// Small hook for the automated checks in tests/check.mjs.
-	window.droughtViz = { store, data, views, audio, projection, hands, welcome };
+	window.droughtViz = { store, data, views, audio, projection, hands, welcome, tour };
 }
 
 start();

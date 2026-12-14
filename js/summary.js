@@ -1,5 +1,6 @@
 // Side panel: totals over the tracked reservoirs and the largest reservoirs for the current month.
 import { pctAt, ofAvgAt } from "./data.js";
+import { storageOutlook } from "./forecast.js";
 import { markColor, fmtMAF, fmtMonth, fmtPct } from "./scales.js";
 
 const TOP_N = 8;
@@ -7,6 +8,7 @@ const TOP_N = 8;
 export function createSummary(el, data, store, onPick) {
 	const excluded = [ ...data.floodControl.map((r) => r.name.replace(/ Dam$/, "")) ];
 	const tracked = data.reservoirs.filter((r) => r.hasData && !r.floodControl);
+	const outlook = storageOutlook(data);
 	let sortBy = "largest";
 	let query = "";
 
@@ -45,6 +47,7 @@ export function createSummary(el, data, store, onPick) {
 			<div class="sub js-state-sub"></div>
 			<div class="sub js-state-avg"></div>
 			<div class="sub js-state-delta"></div>
+			<div class="sub js-outlook" hidden></div>
 		</div>
 		<div>
 			<h3>Below 40% full</h3>
@@ -55,6 +58,11 @@ export function createSummary(el, data, store, onPick) {
 			<h3>Snowpack</h3>
 			<div class="big num js-snow"></div>
 			<div class="sub js-snow-sub"></div>
+		</div>
+		<div class="snow-stat precip-stat"${data.precip?.loaded ? "" : " hidden"}>
+			<h3>Precipitation</h3>
+			<div class="big num js-rain"></div>
+			<div class="sub js-rain-sub"></div>
 		</div>
 		<p class="summary-note span-all js-note"></p>
 		<div class="span-all">
@@ -113,6 +121,15 @@ export function createSummary(el, data, store, onPick) {
 		const anomMAF = t.ofAvg ? (t.storage - t.storage / t.ofAvg) / 1e6 : null;
 		const anomStr = anomMAF === null ? "" : ` (${anomMAF > 0.05 ? "+" : anomMAF < -0.05 ? "−" : ""}${Math.abs(anomMAF).toFixed(1)} MAF)`;
 		el.querySelector(".js-state-avg").innerHTML = t.ofAvg === null ? "" : `<strong class="${t.ofAvg < 0.8 ? "below-avg" : t.ofAvg > 1.1 ? "above-avg" : ""}">${fmtPct(t.ofAvg)} of average${anomStr}</strong> for ${mName}, ${data.avgYears.from}–${String(data.avgYears.to).slice(2)}`;
+		// On the latest month: where storage is likely to be in three and six months (js/forecast.js).
+		const oEl = el.querySelector(".js-outlook");
+		const last = data.totals.length - 1;
+		if (dateIndex === last && outlook) {
+			const s3 = outlook.steps[2], s6 = outlook.steps[5];
+			oEl.hidden = false;
+			oEl.textContent = `Outlook: about ${fmtPct(s3.median)} by ${fmtMonth(s3.date)}, ${fmtPct(s6.median)} by ${fmtMonth(s6.date)} (likely ${fmtPct(s6.lo)}–${fmtPct(s6.hi)})`;
+			oEl.title = `From how storage changed over the same months in ${outlook.analogs.length} past years, years with precipitation like this water year's counting more. Not a weather forecast.`;
+		} else oEl.hidden = true;
 		const dEl = el.querySelector(".js-state-delta");
 		if (dateIndex > 0) {
 			const diff = (t.pct - data.totals[dateIndex - 1].pct) * 100;
@@ -124,6 +141,21 @@ export function createSummary(el, data, store, onPick) {
 		el.querySelector(".js-snow").textContent = sp === null ? "No data" : `${Math.round(sp)}%`;
 		el.querySelector(".js-snow").classList.toggle("no-data", sp === null);
 		el.querySelector(".js-snow-sub").textContent = sp === null ? `no snow reading for ${mName}` : `of April 1 average, ${d3.timeFormat("%b")(data.dates[dateIndex])} 1`;
+		// Precipitation: the Sierra indexes' water year to date (since October) as % of the 1991-2020 average.
+		if (data.precip?.loaded) {
+			const sr = data.precip.series.sierra, wy = sr.wytd[dateIndex], inch = sr.inches[dateIndex];
+			const rain = el.querySelector(".js-rain");
+			rain.textContent = wy === null ? "No data" : `${Math.round(wy)}%`;
+			rain.classList.toggle("no-data", wy === null);
+			rain.classList.toggle("below-avg", wy !== null && wy < 75);
+			rain.classList.toggle("above-avg", wy !== null && wy > 125);
+			// (one month against its own average only in months that normally bring real rain: a dry month's small average makes any storm look huge)
+			const mp = (sr.normal[data.calMonth[dateIndex]] ?? 0) >= 4 ? data.precip.monthPct("sierra", dateIndex) : null;
+			const startYr = data.calMonth[dateIndex] >= 9 ? data.dates[dateIndex].getFullYear() : data.dates[dateIndex].getFullYear() - 1;
+			el.querySelector(".js-rain-sub").textContent = wy === null ? `no precipitation reading for ${mName}`
+				: `of average since Oct ${startYr} (Sierra indexes)${mp === null ? "" : `; ${d3.timeFormat("%b")(data.dates[dateIndex])} alone ${Math.round(mp)}%`}`;
+			el.querySelector(".js-rain-sub").title = inch === null ? "" : `${inch.toFixed(1)} in fell in ${mName} across the 8-, 5- and 6-station indexes combined`;
+		}
 		el.querySelector(".js-low").textContent = t.low;
 		el.querySelector(".js-low-sub").textContent = `of ${t.reporting} reporting this month`;
 		const notes = [ `Excludes flood-control basins (${excluded.join(", ")}), which are kept empty by design.` ];

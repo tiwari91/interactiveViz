@@ -1,6 +1,7 @@
 // Key events (placed from the data and well-documented dates; drawn as flags on the timeline)
 // and the three small charts.
 import { fmtMonth, fmtMonthLong, fmtPct } from "./scales.js";
+import { storageOutlook } from "./forecast.js";
 
 const d3 = window.d3;
 
@@ -58,6 +59,7 @@ export function createCharts(el, data, store, profile = () => null) {
 				<span><i class="ck-line"></i>Observed</span>
 				<span><i class="ck-ref"></i>Historical normal / capacity</span>
 				<span><i class="ck-drought"></i>Drought emergency</span>
+				<span><i class="ck-outlook"></i>Outlook range (past years)</span>
 			</div>
 		</div>
 		<div class="charts-grid">
@@ -65,6 +67,8 @@ export function createCharts(el, data, store, profile = () => null) {
 			<div class="chart" data-chart="avg"></div>
 			<div class="chart" data-chart="reservoir"></div>
 			<div class="chart" data-chart="snow"></div>
+			${data.precip?.loaded ? `<div class="chart" data-chart="precip"></div>` : ""}
+			<div class="chart" data-chart="outlook"></div>
 		</div>`;
 	const largest = data.tracked.reduce((a, r) => (r.capacity > a.capacity ? r : a));
 	const specs = [
@@ -72,7 +76,11 @@ export function createCharts(el, data, store, profile = () => null) {
 		{ key: "avg", title: "% of historical average", sub: "100% = normal for this calendar month (removes seasonal snowmelt cycle).", ref: 1, values: () => data.totals.map((t) => t.ofAvg), fmt: fmtPct },
 		{ key: "reservoir", title: "", sub: "End-of-month volume vs. total dam capacity (dashed line).", values: (r) => r.series.map((v) => (v === null ? null : v / 1e6)), fmt: (v) => d3.format(".2f")(v), cap: true },
 		{ key: "snow", title: "Snowpack, % of Apr 1 avg", sub: "Sierra snow-pillow SWE on the 1st of each month; dots mark April 1 peak.", ref: 100, values: () => data.snow.statewide, fmt: (v) => `${Math.round(v)}%` },
+		...(data.precip?.loaded ? [ { key: "precip", title: "Precipitation, % of avg", sub: `Sierra 8-, 5- and 6-station indexes, water year to date (since Oct) vs. ${data.precip.normalPeriod} average; dots mark September, the year's total.`, ref: 100, values: () => data.precip.series.sierra.wytd, fmt: (v) => `${Math.round(v)}%` } ] : []),
+		{ key: "outlook", title: "Statewide outlook, % full", sub: "Last two years, then the next six months: past years' changes from this month, years with precipitation like this one's counting more. Not a weather forecast.", values: () => data.totals.map((t) => (t.reporting ? t.pct : null)), fmt: fmtPct, window: 24 },
 	];
+	// The outlook chart carries the next months past the last one (js/forecast.js).
+	const outlook = storageOutlook(data);
 	const parts = specs.map((s) => ({ s, ...chart(el.querySelector(`[data-chart="${s.key}"]`), s.title, s.sub) }));
 	const pick = () => data.byId.get(store.get().selected) || largest;
 
@@ -92,10 +100,14 @@ export function createCharts(el, data, store, profile = () => null) {
 			p.titleEl.textContent = `${r.name}, million AF`;
 			if (p.subEl) p.subEl.textContent = `End-of-month storage vs. ${(r.capacity / 1e6).toFixed(2)} MAF capacity (${r.county} County).`;
 		}
+		const ahead = p.s.key === "outlook" && outlook ? outlook : null;
+		// A chart with a window shows only its last months (the line is cut to them).
+		const first = p.s.window ? Math.max(0, data.dates.length - p.s.window) : 0;
+		const shown = p.s.window ? vals.map((v, i) => (i < first ? null : v)) : vals;
 		const hi = Math.max(p.s.ref ?? 0, p.s.cap ? r.capacity / 1e6 : 0, d3.max(vals) ?? 1);
 		const lo = p.s.ref ? Math.min(d3.min(vals) ?? 0, p.s.ref) : 0;
-		const x = d3.scaleTime().domain(d3.extent(data.dates)).range([ 26, w - 4 ]);
-		const y = d3.scaleLinear().domain([ lo * (p.s.ref ? 0.95 : 1), hi * 1.04 ]).nice(3).range([ h - 16, 4 ]);
+		const x = d3.scaleTime().domain([ data.dates[first], ahead ? ahead.steps[ahead.steps.length - 1].date : data.dates[data.dates.length - 1] ]).range([ 26, w - 4 ]);
+		const y = p.s.window ? d3.scaleLinear().domain([ 0, 1 ]).range([ h - 16, 6 ]) : d3.scaleLinear().domain([ lo * (p.s.ref ? 0.95 : 1), hi * 1.04 ]).nice(3).range([ h - 16, 4 ]);
 		p.svg.selectAll("*").remove();
 		p.svg.attr("aria-label", `${p.titleEl.textContent} by month, ${fmtMonth(data.dates[0])} to ${fmtMonth(data.dates[data.dates.length - 1])}. Click or drag to jump to any month.`);
 		// Shade official California drought emergency periods behind the series.
@@ -114,10 +126,11 @@ export function createCharts(el, data, store, profile = () => null) {
 		const ga = p.svg.append("g").attr("class", "chart-axis");
 		y.ticks(3).forEach((t) => {
 			ga.append("line").attr("x1", 26).attr("x2", w - 4).attr("y1", y(t)).attr("y2", y(t));
-			ga.append("text").attr("x", 22).attr("y", y(t) + 3).attr("text-anchor", "end").text(p.s.key === "avg" ? fmtPct(t) : p.s.key === "snow" ? `${t}%` : t);
+			ga.append("text").attr("x", 22).attr("y", y(t) + 3).attr("text-anchor", "end").text(p.s.key === "avg" || p.s.key === "outlook" ? fmtPct(t) : p.s.key === "snow" || p.s.key === "precip" ? `${t}%` : t);
 		});
-		const years = d3.timeYear.range(d3.timeYear.ceil(data.dates[0]), data.dates[data.dates.length - 1]);
-		const every = years.length * 30 > w ? 4 : 2;
+		const [ d0, d1 ] = x.domain();
+		const years = d3.timeYear.range(d3.timeYear.ceil(d0), d1);
+		const every = p.s.window ? 1 : years.length * 30 > w ? 4 : 2;
 		years.filter((d) => d.getFullYear() % every === 0).forEach((d) => {
 			ga.append("text").attr("x", x(d)).attr("y", h - 3).attr("text-anchor", "middle").text(d3.timeFormat("%Y")(d));
 		});
@@ -125,27 +138,41 @@ export function createCharts(el, data, store, profile = () => null) {
 		if (p.s.cap) p.svg.append("line").attr("class", "chart-ref").attr("x1", 26).attr("x2", w - 4).attr("y1", y(r.capacity / 1e6)).attr("y2", y(r.capacity / 1e6));
 		const def = (v) => v !== null && v !== undefined;
 		const line = d3.line().defined(def).x((_, i) => x(data.dates[i])).y((v) => y(v));
-		p.svg.append("path").attr("class", "chart-line").attr("d", line(vals));
+		p.svg.append("path").attr("class", "chart-line").attr("d", line(shown));
+		if (ahead) {
+			// The outlook: a band (5th to 95th percentile of past years' paths) and a dashed middle line, from the last month on.
+			const s0 = { date: data.dates[ahead.from], median: ahead.start, lo: ahead.start, hi: ahead.start };
+			const pts = [ s0, ...ahead.steps ];
+			const go = p.svg.append("g").attr("class", "chart-outlook");
+			go.append("path").attr("class", "outlook-band").attr("d", d3.area().x((q) => x(q.date)).y0((q) => y(q.lo)).y1((q) => y(q.hi))(pts));
+			go.append("path").attr("class", "outlook-line").attr("d", d3.line().x((q) => x(q.date)).y((q) => y(q.median))(pts));
+			go.append("title").text(outlookText(ahead));
+			const end = ahead.steps[ahead.steps.length - 1], ex = x(end.date), ey = y(end.median);
+			go.append("circle").attr("class", "outlook-end").attr("r", 2.6).attr("cx", ex).attr("cy", ey);
+			go.append("text").attr("class", "outlook-label").attr("x", ex - 4).attr("y", ey - 6).attr("text-anchor", "end").text(`${fmtPct(end.median)} by ${d3.timeFormat("%b")(end.date)}`);
+		}
 		// Snow melts every summer, so the April 1 readings (the yearly peak the average is based on) get a dot each.
-		if (p.s.key === "snow") {
-			p.svg.append("g").attr("class", "chart-apr").selectAll("circle").data(vals.map((v, i) => [ v, i ]).filter(([ v, i ]) => def(v) && data.dates[i].getMonth() === 3))
+		// The water year ends in September: its dot is that year's total against the average year.
+		if (p.s.key === "snow" || p.s.key === "precip") {
+			const dotMonth = p.s.key === "snow" ? 3 : 8;
+			p.svg.append("g").attr("class", "chart-apr").selectAll("circle").data(vals.map((v, i) => [ v, i ]).filter(([ v, i ]) => def(v) && data.dates[i].getMonth() === dotMonth))
 				.join("circle").attr("r", 2.2).attr("cx", ([ , i ]) => x(data.dates[i])).attr("cy", ([ v ]) => y(v));
 		}
-		p.svg.attr("data-points", vals.filter(def).length);
+		p.svg.attr("data-points", shown.filter(def).length);
 		p.marker = p.svg.append("g").attr("class", "chart-marker");
 		p.marker.append("line").attr("y1", 2).attr("y2", h - 16);
 		p.marker.append("circle").attr("r", 3);
 		p.x = x;
 		p.y = y;
 		p.vals = vals;
+		p.first = first;
 		// Interactive scrubbing: click or drag across the plot to jump the whole visualization to that month.
-		const hit = p.svg.append("rect").attr("class", "chart-hit").attr("x", 26).attr("y", 0).attr("width", Math.max(1, w - 30)).attr("height", h);
+		const hit = p.svg.append("rect").attr("class", "chart-hit").attr("x", x(data.dates[first])).attr("y", 0).attr("width", Math.max(1, x(data.dates[data.dates.length - 1]) - x(data.dates[first]))).attr("height", h);
 		let scrubbing = false;
 		const jump = (ev) => {
 			const rect = node.getBoundingClientRect();
 			const px = ev.clientX - rect.left;
-			const frac = Math.max(0, Math.min(1, (px - 26) / Math.max(1, w - 30)));
-			const idx = Math.round(frac * (data.dates.length - 1));
+			const idx = Math.max(first, Math.min(data.dates.length - 1, d3.bisector((d) => d).center(data.dates, x.invert(px))));
 			if (idx !== store.get().dateIndex) store.set({ dateIndex: idx, playing: false });
 		};
 		hit.on("pointerdown", (ev) => { scrubbing = true; ev.target.setPointerCapture?.(ev.pointerId); jump(ev); })
@@ -187,10 +214,16 @@ export function createCharts(el, data, store, profile = () => null) {
 		p.valEl.title = "Ground height (NOAA ETOPO1) along the river line drawn on the 3D map, downstream from the dam";
 	}
 
+	function outlookText(o) {
+		const end = o.steps[o.steps.length - 1];
+		return `Outlook to ${fmtMonth(end.date)}: about ${fmtPct(end.median)} full (likely ${fmtPct(end.lo)}–${fmtPct(end.hi)}), from how storage changed over the same months in ${o.analogs.length} past years${o.nowWet !== null ? ", years with precipitation like this one's counting more" : ""}. Not a weather forecast.`;
+	}
+
 	function place(p) {
 		if (!p.marker) return;
 		const i = store.get().dateIndex;
 		const v = p.vals[i];
+		p.marker.attr("display", i < (p.first ?? 0) ? "none" : null);   // (a month before a windowed chart's start: no marker)
 		p.marker.attr("transform", `translate(${p.x(data.dates[i])},0)`);
 		p.marker.select("circle").attr("cy", v === null || v === undefined ? -99 : p.y(v));
 		p.valEl.textContent = v === null || v === undefined ? "—" : `${p.s.fmt(v)} · ${fmtMonth(data.dates[i])}`;

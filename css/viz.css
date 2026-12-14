@@ -425,6 +425,7 @@
 }
 
 .js-state-delta { margin-top: 2px; }
+.js-outlook { margin-top: 4px; padding-left: 8px; border-left: 2px dashed var(--accent); color: var(--ink-2); }
 
 /* Snowpack wash on the 2D map's mountain counties (opacity set per month in map2d.js). */
 .snow-2d .snow-area { fill: #ffffff; fill-opacity: 0; stroke: none; pointer-events: none; transition: fill-opacity 0.4s ease; }
@@ -432,6 +433,10 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .snow-2d .snow-area { fill: #dfe9f2; } }
 @media (prefers-reduced-motion: reduce) { .snow-2d .snow-area { transition: none; } }
 .summary .snow-stat .big.no-data { font-size: 1.1rem; color: var(--ink-3); }
+.summary .precip-stat .big.below-avg { color: #c2410c; }
+.summary .precip-stat .big.above-avg { color: #1d6fa5; }
+:root[data-theme="dark"] .summary .precip-stat .big.below-avg { color: #f08a4b; }
+:root[data-theme="dark"] .summary .precip-stat .big.above-avg { color: #6cb6e6; }
 
 /* Drought front and path on the 2D map (map2d.js). */
 .drought-2d { pointer-events: none; }

@@ -4,7 +4,7 @@ import { fmtPct, fmtMonthLong } from "./scales.js";
 
 const KEY = "cdi-welcome-seen";
 
-export function createWelcome(stage, store, data, { skip = false } = {}) {
+export function createWelcome(stage, store, data, { skip = false, onTour = null } = {}) {
 	let seen = false;
 	try {
 		seen = localStorage.getItem(KEY) === "1";
@@ -23,6 +23,7 @@ export function createWelcome(stage, store, data, { skip = false } = {}) {
 		<p>Each lake on the map rises and falls with its real storage, month by month from ${fmtMonthLong(data.dates[0])} to ${fmtMonthLong(data.dates[data.dates.length - 1])}.</p>
 		<p>You are looking at <strong>${fmtMonthLong(data.dates[i])}</strong>. The ${data.tracked.length} tracked reservoirs held <strong>${fmtPct(t.pct)}</strong> of their capacity${avg}.</p>
 		<div class="welcome-actions">
+			${onTour ? `<button type="button" class="welcome-tour">Take the guided tour</button>` : ""}
 			<button type="button" class="welcome-play">Play the drought replay</button>
 			<button type="button" class="welcome-explore">Explore the map</button>
 		</div>`;
@@ -39,6 +40,10 @@ export function createWelcome(stage, store, data, { skip = false } = {}) {
 	};
 	el.querySelector(".welcome-close").addEventListener("click", close);
 	el.querySelector(".welcome-explore").addEventListener("click", close);
+	el.querySelector(".welcome-tour")?.addEventListener("click", () => {
+		close();
+		onTour();
+	});
 	el.querySelector(".welcome-play").addEventListener("click", () => {
 		close();
 		// In 3D the replay flies the camera along the drought; elsewhere the timeline plays.

@@ -124,7 +124,8 @@ export function createDetailCard(stage, data, store, sound) {
 			if (storage !== null && sameM.length >= 4) {
 				const below = sameM.filter((v) => v <= storage).length;
 				const pctRank = Math.round((below / sameM.length) * 100);
-				rankNote = ` ${pctRank}th pct for ${d3.timeFormat("%b")(data.dates[dateIndex])}.`;
+				const ord = pctRank % 100 >= 11 && pctRank % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" })[pctRank % 10] || "th";
+				rankNote = ` ${pctRank}${ord} percentile for ${d3.timeFormat("%B")(data.dates[dateIndex])}.`;
 			}
 			let minV = Infinity, minI = -1;
 			r.series.forEach((v, k) => { if (v !== null && v < minV) { minV = v; minI = k; } });
@@ -154,7 +155,8 @@ export function createDetailCard(stage, data, store, sound) {
 
 	function drawSpark(r, i) {
 		const svg = d3.select(el.querySelector(".detail-spark"));
-		const w = Math.round(el.querySelector(".detail-spark").getBoundingClientRect().width) || el.clientWidth - 32 || 240;
+		// (a hidden card measures 0 wide: fall back to a normal width instead of a negative one)
+		const w = Math.round(el.querySelector(".detail-spark").getBoundingClientRect().width) || (el.clientWidth > 64 ? el.clientWidth - 32 : 240);
 		const h = 64;
 		svg.attr("viewBox", `0 0 ${w} ${h}`).attr("width", w).attr("height", h);
 		svg.selectAll("*").remove();

@@ -38,24 +38,42 @@ export function keyEvents(data) {
 	return out.sort((a, b) => a.i - b.i);
 }
 
-// One small chart: a series over the record with a marker line at the current month.
-function chart(box, title) {
-	box.innerHTML = `<div class="chart-head"><h3 class="panel-title js-title">${title}</h3><span class="chart-val num js-val"></span></div><svg class="chart-svg" role="img"></svg>`;
-	return { svg: d3.select(box.querySelector("svg")), titleEl: box.querySelector(".js-title"), valEl: box.querySelector(".js-val") };
+// One small chart: a series over the record with a marker line at the current month,
+// drought-period shading, plain-language method caption, and click/drag scrubbing.
+function chart(box, title, sub = "") {
+	box.innerHTML = `<div class="chart-head"><h3 class="panel-title js-title">${title}</h3><span class="chart-val num js-val"></span></div>${sub ? `<p class="chart-sub js-sub">${sub}</p>` : ""}<svg class="chart-svg" role="img"></svg>`;
+	return { svg: d3.select(box.querySelector("svg")), titleEl: box.querySelector(".js-title"), valEl: box.querySelector(".js-val"), subEl: box.querySelector(".js-sub") };
 }
 
 // profile(id): the 3D terrain's elevation profile of the river below that dam, or null (no
 // river drawn, or the 3D terrain not built yet); the third chart then shows the reservoir's storage.
 export function createCharts(el, data, store, profile = () => null) {
-	el.innerHTML = "<div class=\"chart\" data-chart=\"storage\"></div><div class=\"chart\" data-chart=\"avg\"></div><div class=\"chart\" data-chart=\"reservoir\"></div><div class=\"chart\" data-chart=\"snow\"></div>";
+	el.innerHTML = `
+		<div class="charts-intro">
+			<div>
+				<h2 class="charts-heading">Time-Series Hydrologic Analysis</h2>
+				<p class="charts-lede">Click or drag on any time-series chart to scrub the map and 3D terrain to that month. Shaded amber bands mark official California drought emergency proclamations.</p>
+			</div>
+			<div class="charts-key" aria-label="Chart key">
+				<span><i class="ck-line"></i>Observed</span>
+				<span><i class="ck-ref"></i>Historical normal / capacity</span>
+				<span><i class="ck-drought"></i>Drought emergency</span>
+			</div>
+		</div>
+		<div class="charts-grid">
+			<div class="chart" data-chart="storage"></div>
+			<div class="chart" data-chart="avg"></div>
+			<div class="chart" data-chart="reservoir"></div>
+			<div class="chart" data-chart="snow"></div>
+		</div>`;
 	const largest = data.tracked.reduce((a, r) => (r.capacity > a.capacity ? r : a));
 	const specs = [
-		{ key: "storage", title: "Statewide storage, million AF", values: () => data.totals.map((t) => t.storage / 1e6), fmt: (v) => d3.format(".1f")(v) },
-		{ key: "avg", title: "% of historical average", ref: 1, values: () => data.totals.map((t) => t.ofAvg), fmt: fmtPct },
-		{ key: "reservoir", title: "", values: (r) => r.series.map((v) => (v === null ? null : v / 1e6)), fmt: (v) => d3.format(".2f")(v), cap: true },
-		{ key: "snow", title: "Snowpack, % of Apr 1 avg", ref: 100, values: () => data.snow.statewide, fmt: (v) => `${Math.round(v)}%` },
+		{ key: "storage", title: "Statewide storage, million AF", sub: "Sum of tracked storage reservoirs (1 MAF ≈ annual use of ~2M CA households).", values: () => data.totals.map((t) => t.storage / 1e6), fmt: (v) => d3.format(".1f")(v) },
+		{ key: "avg", title: "% of historical average", sub: "100% = normal for this calendar month (removes seasonal snowmelt cycle).", ref: 1, values: () => data.totals.map((t) => t.ofAvg), fmt: fmtPct },
+		{ key: "reservoir", title: "", sub: "End-of-month volume vs. total dam capacity (dashed line).", values: (r) => r.series.map((v) => (v === null ? null : v / 1e6)), fmt: (v) => d3.format(".2f")(v), cap: true },
+		{ key: "snow", title: "Snowpack, % of Apr 1 avg", sub: "Sierra snow-pillow SWE on the 1st of each month; dots mark April 1 peak.", ref: 100, values: () => data.snow.statewide, fmt: (v) => `${Math.round(v)}%` },
 	];
-	const parts = specs.map((s) => ({ s, ...chart(el.querySelector(`[data-chart="${s.key}"]`), s.title) }));
+	const parts = specs.map((s) => ({ s, ...chart(el.querySelector(`[data-chart="${s.key}"]`), s.title, s.sub) }));
 	const pick = () => data.byId.get(store.get().selected) || largest;
 
 	function draw(p) {
@@ -70,13 +88,29 @@ export function createCharts(el, data, store, profile = () => null) {
 			return;
 		}
 		const vals = p.s.values(r);
-		if (p.s.key === "reservoir") p.titleEl.textContent = `${r.name}, million AF`;
+		if (p.s.key === "reservoir") {
+			p.titleEl.textContent = `${r.name}, million AF`;
+			if (p.subEl) p.subEl.textContent = `End-of-month storage vs. ${(r.capacity / 1e6).toFixed(2)} MAF capacity (${r.county} County).`;
+		}
 		const hi = Math.max(p.s.ref ?? 0, p.s.cap ? r.capacity / 1e6 : 0, d3.max(vals) ?? 1);
 		const lo = p.s.ref ? Math.min(d3.min(vals) ?? 0, p.s.ref) : 0;
 		const x = d3.scaleTime().domain(d3.extent(data.dates)).range([ 26, w - 4 ]);
 		const y = d3.scaleLinear().domain([ lo * (p.s.ref ? 0.95 : 1), hi * 1.04 ]).nice(3).range([ h - 16, 4 ]);
 		p.svg.selectAll("*").remove();
-		p.svg.attr("aria-label", `${p.titleEl.textContent} by month, ${fmtMonth(data.dates[0])} to ${fmtMonth(data.dates[data.dates.length - 1])}`);
+		p.svg.attr("aria-label", `${p.titleEl.textContent} by month, ${fmtMonth(data.dates[0])} to ${fmtMonth(data.dates[data.dates.length - 1])}. Click or drag to jump to any month.`);
+		// Shade official California drought emergency periods behind the series.
+		if (data.droughtPeriods?.length) {
+			const gd = p.svg.append("g").attr("class", "chart-droughts");
+			data.droughtPeriods.forEach((dp) => {
+				if (!dp.start || !dp.end) return;
+				const x0 = Math.max(26, x(dp.start));
+				const x1 = Math.min(w - 4, x(dp.end));
+				if (x1 > x0) {
+					gd.append("rect").attr("class", "chart-drought-band").attr("x", x0).attr("y", 4).attr("width", x1 - x0).attr("height", h - 20)
+						.append("title").text(`${dp.label}: ${dp.note || "California drought emergency"}`);
+				}
+			});
+		}
 		const ga = p.svg.append("g").attr("class", "chart-axis");
 		y.ticks(3).forEach((t) => {
 			ga.append("line").attr("x1", 26).attr("x2", w - 4).attr("y1", y(t)).attr("y2", y(t));
@@ -104,6 +138,19 @@ export function createCharts(el, data, store, profile = () => null) {
 		p.x = x;
 		p.y = y;
 		p.vals = vals;
+		// Interactive scrubbing: click or drag across the plot to jump the whole visualization to that month.
+		const hit = p.svg.append("rect").attr("class", "chart-hit").attr("x", 26).attr("y", 0).attr("width", Math.max(1, w - 30)).attr("height", h);
+		let scrubbing = false;
+		const jump = (ev) => {
+			const rect = node.getBoundingClientRect();
+			const px = ev.clientX - rect.left;
+			const frac = Math.max(0, Math.min(1, (px - 26) / Math.max(1, w - 30)));
+			const idx = Math.round(frac * (data.dates.length - 1));
+			if (idx !== store.get().dateIndex) store.set({ dateIndex: idx, playing: false });
+		};
+		hit.on("pointerdown", (ev) => { scrubbing = true; ev.target.setPointerCapture?.(ev.pointerId); jump(ev); })
+			.on("pointermove", (ev) => { if (scrubbing) jump(ev); })
+			.on("pointerup pointercancel", () => { scrubbing = false; });
 		place(p);
 	}
 
@@ -116,6 +163,7 @@ export function createCharts(el, data, store, profile = () => null) {
 		const m1 = pts[pts.length - 1].m;
 		const dam = /\bdam\b/i.test(r.name) ? r.name : `${r.name} dam`;
 		p.titleEl.textContent = `River below ${dam}, elevation m`;
+		if (p.subEl) p.subEl.textContent = "Downstream DEM elevation profile (NOAA ETOPO1) from dam outlet.";
 		const x = d3.scaleLinear().domain([ 0, L ]).range([ 30, w - 6 ]);
 		const y = d3.scaleLinear().domain(d3.extent(pts, (q) => q.m)).nice(3).range([ h - 16, 8 ]);
 		p.svg.selectAll("*").remove();

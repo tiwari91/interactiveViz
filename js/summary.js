@@ -8,8 +8,15 @@ export function createSummary(el, data, store, onPick) {
 	const excluded = [ ...data.floodControl.map((r) => r.name.replace(/ Dam$/, "")) ];
 	const tracked = data.reservoirs.filter((r) => r.hasData && !r.floodControl);
 	let sortBy = "largest";
+	let query = "";
 
 	function pickList(dateIndex) {
+		const q = query.trim().toLowerCase();
+		if (q) {
+			return [ ...data.reservoirs ]
+				.filter((r) => r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q) || (r.county && r.county.toLowerCase().includes(q)))
+				.sort((a, b) => b.capacity - a.capacity);
+		}
 		if (sortBy === "lowest") {
 			return [ ...tracked ]
 				.filter((r) => pctAt(r, dateIndex) !== null)
@@ -59,6 +66,7 @@ export function createSummary(el, data, store, onPick) {
 					<button type="button" data-sort="below" aria-pressed="false">vs avg</button>
 				</div>
 			</div>
+			<input type="search" class="summary-search js-search" placeholder="Filter by reservoir, county or CDEC ID…" aria-label="Filter reservoirs by name, county, or CDEC ID">
 			<ul class="summary-list"></ul>
 		</div>`;
 
@@ -72,6 +80,11 @@ export function createSummary(el, data, store, onPick) {
 		listTitle.textContent = TITLES[sortBy];
 		render(store.get());
 	}));
+	el.querySelector(".js-search").addEventListener("input", (e) => {
+		query = e.target.value;
+		listTitle.textContent = query.trim() ? "Matching reservoirs" : TITLES[sortBy];
+		render(store.get());
+	});
 	listEl.addEventListener("click", (e) => {
 		const btn = e.target.closest("button[data-id]");
 		if (!btn) return;
@@ -97,7 +110,9 @@ export function createSummary(el, data, store, onPick) {
 		gauge.setAttribute("aria-label", `Statewide water level: ${fmtPct(t.pct)} full${avgPct === null ? "" : `, average for the month ${fmtPct(avgPct)}`}`);
 		el.querySelector(".js-state-sub").textContent = `${fmtMAF(t.storage).replace(/ AF$/, "")} of ${fmtMAF(t.capacity).replace(/ AF$/, "")} acre-feet capacity`;
 		const mName = d3.timeFormat("%B")(data.dates[dateIndex]);
-		el.querySelector(".js-state-avg").innerHTML = t.ofAvg === null ? "" : `<strong class="${t.ofAvg < 0.8 ? "below-avg" : t.ofAvg > 1.1 ? "above-avg" : ""}">${fmtPct(t.ofAvg)} of average</strong> for ${mName}, ${data.avgYears.from}–${String(data.avgYears.to).slice(2)}`;
+		const anomMAF = t.ofAvg ? (t.storage - t.storage / t.ofAvg) / 1e6 : null;
+		const anomStr = anomMAF === null ? "" : ` (${anomMAF > 0.05 ? "+" : anomMAF < -0.05 ? "−" : ""}${Math.abs(anomMAF).toFixed(1)} MAF)`;
+		el.querySelector(".js-state-avg").innerHTML = t.ofAvg === null ? "" : `<strong class="${t.ofAvg < 0.8 ? "below-avg" : t.ofAvg > 1.1 ? "above-avg" : ""}">${fmtPct(t.ofAvg)} of average${anomStr}</strong> for ${mName}, ${data.avgYears.from}–${String(data.avgYears.to).slice(2)}`;
 		const dEl = el.querySelector(".js-state-delta");
 		if (dateIndex > 0) {
 			const diff = (t.pct - data.totals[dateIndex - 1].pct) * 100;

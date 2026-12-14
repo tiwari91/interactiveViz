@@ -1,0 +1,499 @@
+// Researcher workbench: guided hydrologic case studies, live drought-era comparison table,
+// side-by-side reservoir comparison chart, CSV data exports, BibTeX/APA citations, and glossary.
+import { pctAt, ofAvgAt } from "./data.js";
+import { fmtAF, fmtMAF, fmtMonth, fmtMonthLong, fmtPct } from "./scales.js";
+import { DAM_TYPES, damTypeOf } from "./three/damTypes.js";
+
+const d3 = window.d3;
+
+function idxOf(data, ym) {
+	return data.months.indexOf(ym);
+}
+
+function extremeIn(data, from, to, mode = "min") {
+	let best = -1;
+	data.months.forEach((m, i) => {
+		if (m < from || m > to) return;
+		if (best < 0 || (mode === "min" ? data.totals[i].pct < data.totals[best].pct : data.totals[i].pct > data.totals[best].pct)) {
+			best = i;
+		}
+	});
+	return best;
+}
+
+function aprSnowForYear(data, yr) {
+	const i = idxOf(data, `${yr}-04`);
+	return i >= 0 ? data.snow?.statewide?.[i] ?? null : null;
+}
+
+function anomalyMAF(t) {
+	if (t.ofAvg === null || !t.ofAvg) return null;
+	const normal = t.storage / t.ofAvg;
+	return (t.storage - normal) / 1e6;
+}
+
+function fmtAnomaly(maf) {
+	if (maf === null || !Number.isFinite(maf)) return "—";
+	const sign = maf > 0.05 ? "+" : maf < -0.05 ? "−" : "";
+	return `${sign}${Math.abs(maf).toFixed(1)} MAF`;
+}
+
+function downloadCSV(filename, rows) {
+	const esc = (v) => {
+		const s = v === null || v === undefined ? "" : String(v);
+		return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+	};
+	const csv = rows.map((r) => r.map(esc).join(",")).join("\n") + "\n";
+	const blob = new Blob([ csv ], { type: "text/csv;charset=utf-8;" });
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement("a");
+	a.href = url;
+	a.download = filename;
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function exportMonthCSV(data, dateIndex) {
+	const ym = data.months[dateIndex];
+	const header = [
+		"cdec_id", "reservoir_name", "county", "dam_type", "purpose", "year_built",
+		"capacity_af", "storage_af", "pct_full", "pct_of_hist_avg", "data_flag", "gap_filled", "provisional_month"
+	];
+	const rows = [ header ];
+	const prov = data.provisional[dateIndex] ? "yes" : "no";
+	const sorted = [ ...data.reservoirs ].sort((a, b) => b.capacity - a.capacity);
+	for (const r of sorted) {
+		const st = r.series[dateIndex];
+		const pct = pctAt(r, dateIndex);
+		const oa = ofAvgAt(data, r, dateIndex);
+		rows.push([
+			r.id, r.name, r.county, DAM_TYPES[damTypeOf(r)], r.purpose, r.yearBuilt || "",
+			r.capacity, st ?? "", pct === null ? "" : (pct * 100).toFixed(1),
+			oa === null ? "" : (oa * 100).toFixed(1),
+			r.flags[dateIndex] || "", r.filled[dateIndex] || "", prov
+		]);
+	}
+	downloadCSV(`california-reservoirs-${ym}.csv`, rows);
+}
+
+export function exportReservoirCSV(data, r) {
+	if (!r) return;
+	const header = [ "month", "cdec_id", "reservoir_name", "storage_af", "capacity_af", "pct_full", "calendar_month_avg_af", "pct_of_hist_avg", "flag", "gap_filled", "provisional" ];
+	const rows = [ header ];
+	data.months.forEach((ym, i) => {
+		const st = r.series[i];
+		const pct = pctAt(r, i);
+		const avg = r.avgByMonth?.[data.calMonth[i]] ?? null;
+		const oa = ofAvgAt(data, r, i);
+		rows.push([
+			ym, r.id, r.name, st ?? "", r.capacity,
+			pct === null ? "" : (pct * 100).toFixed(1),
+			avg === null ? "" : Math.round(avg),
+			oa === null ? "" : (oa * 100).toFixed(1),
+			r.flags[i] || "", r.filled[i] || "", data.provisional[i] ? "yes" : "no"
+		]);
+	});
+	downloadCSV(`california-reservoir-${r.id.toLowerCase()}-monthly.csv`, rows);
+}
+
+function recordStats(data, r) {
+	let minV = Infinity, minI = -1, maxV = -Infinity, maxI = -1;
+	r.series.forEach((v, i) => {
+		if (v === null) return;
+		if (v < minV) { minV = v; minI = i; }
+		if (v > maxV) { maxV = v; maxI = i; }
+	});
+	return {
+		minPct: minI >= 0 ? minV / r.capacity : null,
+		minMonth: minI >= 0 ? fmtMonth(data.dates[minI]) : "—",
+		maxPct: maxI >= 0 ? maxV / r.capacity : null,
+		maxMonth: maxI >= 0 ? fmtMonth(data.dates[maxI]) : "—",
+	};
+}
+
+export function createResearchPanel(el, data, store, onFocusReservoir = () => {}) {
+	if (!el) return null;
+
+	const low15 = extremeIn(data, "2014-01", "2015-12", "min");
+	const low22 = extremeIn(data, "2021-01", "2022-12", "min");
+	const wet11 = extremeIn(data, "2011-01", "2012-06", "max");
+	const rec23 = extremeIn(data, "2023-01", "2024-06", "max");
+	const orovilleIdx = idxOf(data, "2017-02");
+	const latestIdx = data.months.length - 1;
+
+	const pickId = (id) => (data.byId.has(id) ? id : data.tracked[0]?.id ?? null);
+
+	const presets = [
+		{
+			id: "wet-2011",
+			label: "Pre-Drought Baseline",
+			dateIdx: wet11 >= 0 ? wet11 : 0,
+			res: pickId("SHA"),
+			summary: "High initial storage before the 2012–2016 drought began; useful reference benchmark.",
+		},
+		{
+			id: "low-2015",
+			label: "2012–16 Drought Trough",
+			dateIdx: low15 >= 0 ? low15 : 0,
+			res: pickId("SHA"),
+			summary: "Record multi-year depletion following historic low 2015 Sierra snowpack (~5% of April 1 normal).",
+		},
+		{
+			id: "oroville-2017",
+			label: "Oroville Spillway Crisis",
+			dateIdx: orovilleIdx >= 0 ? orovilleIdx : 0,
+			res: pickId("ORO"),
+			summary: "Rapid wet-winter inflow into Lake Oroville damaged both main and emergency spillways (Feb 2017).",
+		},
+		{
+			id: "low-2022",
+			label: "2020–22 Megadrought Low",
+			dateIdx: low22 >= 0 ? low22 : 0,
+			res: pickId("CLE"),
+			summary: "Second severe drought cycle; northern reservoirs like Trinity and Shasta dropped to critical levels.",
+		},
+		{
+			id: "recovery-2023",
+			label: "2023 Atmospheric Rivers",
+			dateIdx: rec23 >= 0 ? rec23 : latestIdx,
+			res: pickId("ORO"),
+			summary: "Series of atmospheric rivers and >200% April 1 snowpack refilled major reservoirs in one season.",
+		},
+		{
+			id: "latest",
+			label: "Latest CDEC Snapshot",
+			dateIdx: latestIdx,
+			res: null,
+			summary: `Most recent end-of-month CDEC observation (${fmtMonthLong(data.dates[latestIdx])}).`,
+		},
+	];
+
+	const eras = [
+		{ label: "Pre-drought peak", idx: wet11 >= 0 ? wet11 : 0 },
+		{ label: "2012–16 drought low", idx: low15 >= 0 ? low15 : 0 },
+		{ label: "2020–22 drought low", idx: low22 >= 0 ? low22 : 0 },
+		{ label: "2023–24 recovery peak", idx: rec23 >= 0 ? rec23 : latestIdx },
+	];
+
+	const trackedSorted = [ ...data.tracked ].sort((a, b) => b.capacity - a.capacity);
+	let cmpA = pickId("SHA") || trackedSorted[0]?.id;
+	let cmpB = pickId("ORO") || trackedSorted[1]?.id || cmpA;
+
+	const todayIso = new Date().toISOString().slice(0, 10);
+	const bibtex = `@inproceedings{han2016california,
+  author    = {Han, Yoon Chung and Tiwari, Shankar},
+  title     = {California Drought Impact: Multimodal Data Representation to Predict the Water Cycle},
+  booktitle = {IEEE VIS Arts Program (VISAP)},
+  year      = {2016}
+}
+@inproceedings{han2017california,
+  author    = {Han, Yoon Chung},
+  title     = {California Drought Impact v2: Interactive Data Visualization and Sonification using Advanced Multimodal Interaction},
+  booktitle = {CHI 2017 Arts Exhibition},
+  year      = {2017}
+}
+@misc{cdec_data,
+  author       = {{California Department of Water Resources}},
+  title        = {California Data Exchange Center (CDEC) Monthly Reservoir Storage (Sensor 15), River Flow (Sensor 41), and Snow Water Equivalent (Sensor 3)},
+  howpublished = {\\url{https://cdec.water.ca.gov/}},
+  note         = {Accessed ${todayIso}}
+}`;
+
+	const apa = `Han, Y. C., & Tiwari, S. (2016). California Drought Impact: Multimodal Data Representation to Predict the Water Cycle. IEEE VIS Arts Program (VISAP 2016). Data: California Department of Water Resources, California Data Exchange Center (CDEC), accessed ${todayIso}.`;
+
+	el.innerHTML = `
+		<div class="res-head">
+			<div>
+				<p class="eyebrow">Researcher Workbench</p>
+				<h2>Hydrologic Briefing, Era Comparison &amp; Data Export</h2>
+				<p class="res-lede">Jump directly to key hydrologic regimes, compare drought severity across eras or individual reservoirs, and export analysis-ready CSV tables and citations.</p>
+			</div>
+			<div class="res-export-bar" role="group" aria-label="Export data and citations">
+				<button type="button" class="res-btn primary js-export-month">Download Month CSV</button>
+				<button type="button" class="res-btn js-export-res">Download Reservoir CSV</button>
+				<button type="button" class="res-btn js-copy-bib">Copy BibTeX</button>
+				<button type="button" class="res-btn js-copy-apa">Copy APA</button>
+			</div>
+		</div>
+
+		<div class="res-block">
+			<div class="res-block-head">
+				<h3>1. Guided Hydrologic Case Studies</h3>
+				<span class="res-hint">Click any scenario to sync the 2D/3D map, timeline, and selected reservoir</span>
+			</div>
+			<div class="res-presets js-presets"></div>
+			<p class="res-preset-note js-preset-note" aria-live="polite"></p>
+		</div>
+
+		<div class="res-two-col">
+			<div class="res-block">
+				<div class="res-block-head">
+					<h3>2. Drought Era Comparison</h3>
+					<span class="res-hint">Click any row to inspect that month on the map</span>
+				</div>
+				<div class="res-table-wrap">
+					<table class="res-table js-era-table">
+						<thead>
+							<tr>
+								<th>Hydrologic Regime</th>
+								<th>Month</th>
+								<th class="num">Storage</th>
+								<th class="num">% Full</th>
+								<th class="num">vs Avg</th>
+								<th class="num">Anomaly</th>
+								<th class="num">&lt;40%</th>
+								<th class="num">Apr 1 Snow</th>
+							</tr>
+						</thead>
+						<tbody></tbody>
+					</table>
+				</div>
+			</div>
+
+			<div class="res-block">
+				<div class="res-block-head">
+					<h3>3. Reservoir-to-Reservoir Comparison</h3>
+					<div class="res-cmp-controls">
+						<label><span class="swatch-a"></span><select class="js-cmp-a" aria-label="First reservoir to compare"></select></label>
+						<span class="cmp-vs">vs</span>
+						<label><span class="swatch-b"></span><select class="js-cmp-b" aria-label="Second reservoir to compare"></select></label>
+					</div>
+				</div>
+				<svg class="res-cmp-svg js-cmp-svg" role="img" aria-label="Comparison of two reservoirs over time as percent of capacity"></svg>
+				<div class="res-table-wrap">
+					<table class="res-table js-cmp-table">
+						<thead>
+							<tr>
+								<th>Reservoir</th>
+								<th class="num">Capacity</th>
+								<th class="num">Current</th>
+								<th class="num">% Full</th>
+								<th class="num">vs Avg</th>
+								<th class="num">Record Low</th>
+								<th class="num">Record High</th>
+							</tr>
+						</thead>
+						<tbody></tbody>
+					</table>
+				</div>
+			</div>
+		</div>
+
+		<details class="res-glossary">
+			<summary>Hydrologic Reading Guide &amp; Methodology Glossary (Units, CDEC Sensors &amp; Data Flags)</summary>
+			<div class="res-glossary-grid">
+				<div>
+					<h4>Acre-Foot (AF) &amp; Million AF (MAF)</h4>
+					<p>1 acre-foot is the volume of water covering 1 acre to a depth of 1 foot (~325,851 gallons or ~1,233 m³). One million acre-feet (1 MAF) roughly supplies 2 million California households for a year.</p>
+				</div>
+				<div>
+					<h4>% of Capacity vs. % of Historical Average</h4>
+					<p><strong>% Full</strong> measures storage relative to total dam capacity. <strong>% of Average</strong> compares storage against the same calendar month across ${data.avgYears.from}–${data.avgYears.to}, removing normal seasonal snowmelt cycles to isolate true drought anomalies.</p>
+				</div>
+				<div>
+					<h4>April 1 Snowpack (% of Average)</h4>
+					<p>Sierra Nevada snowpack normally peaks around April 1 and acts as California's frozen reservoir. Values come from CDEC snow-pillow Snow Water Equivalent (SWE, sensor 3) divided by station April 1 normals.</p>
+				</div>
+				<div>
+					<h4>Flood-Control Basins Excluded from Totals</h4>
+					<p>Basins such as ${data.floodControl.map((r) => r.name.replace(/ Dam$/, "")).join(" and ")} are intentionally kept empty to absorb storm surges; excluding them prevents artificially depressing statewide water-supply percentages.</p>
+				</div>
+				<div>
+					<h4>CDEC Sensors &amp; River Links</h4>
+					<p>Reservoir storage uses CDEC <strong>Sensor 15</strong> (end-of-month AF); river gauge links use <strong>Sensor 41</strong> (monthly mean of daily discharge in cubic feet per second, cfs). Gauges without daily flow render at fixed line width.</p>
+				</div>
+				<div>
+					<h4>Provisional &amp; Gap-Filled Readings</h4>
+					<p>Recent CDEC observations remain <em>provisional</em> until operators publish revised water-year figures. Short interior gaps (≤3 months) are linearly interpolated and explicitly flagged in tooltips and CSV exports.</p>
+				</div>
+			</div>
+		</details>`;
+
+	// Populate presets
+	const presetsEl = el.querySelector(".js-presets");
+	const presetNote = el.querySelector(".js-preset-note");
+	presetsEl.innerHTML = presets.map((p) => `
+		<button type="button" class="res-preset-btn" data-preset="${p.id}">
+			<span class="rp-title">${p.label}</span>
+			<span class="rp-meta num">${fmtMonth(data.dates[p.dateIdx])} · ${fmtPct(data.totals[p.dateIdx].pct)} full</span>
+		</button>`).join("");
+
+	presetsEl.addEventListener("click", (e) => {
+		const btn = e.target.closest("button[data-preset]");
+		if (!btn) return;
+		const p = presets.find((x) => x.id === btn.dataset.preset);
+		if (!p) return;
+		store.set({ dateIndex: p.dateIdx, selected: p.res, playing: false });
+		if (p.res) {
+			const r = data.byId.get(p.res);
+			if (r) onFocusReservoir(r);
+		}
+		presetNote.textContent = `${p.label} (${fmtMonthLong(data.dates[p.dateIdx])}): ${p.summary}`;
+		presetsEl.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+	});
+
+	// Populate comparison selectors
+	const selA = el.querySelector(".js-cmp-a");
+	const selB = el.querySelector(".js-cmp-b");
+	const optHtml = trackedSorted.map((r) => `<option value="${r.id}">${r.name} (${r.id})</option>`).join("");
+	selA.innerHTML = optHtml;
+	selB.innerHTML = optHtml;
+	selA.value = cmpA;
+	selB.value = cmpB;
+	selA.addEventListener("change", () => { cmpA = selA.value; renderCompare(store.get().dateIndex); });
+	selB.addEventListener("change", () => { cmpB = selB.value; renderCompare(store.get().dateIndex); });
+
+	// Export & citation buttons
+	el.querySelector(".js-export-month").addEventListener("click", () => exportMonthCSV(data, store.get().dateIndex));
+	const expResBtn = el.querySelector(".js-export-res");
+	expResBtn.addEventListener("click", () => {
+		const r = data.byId.get(store.get().selected) || data.byId.get(cmpA);
+		exportReservoirCSV(data, r);
+	});
+	const copyWithFeedback = (btn, text) => {
+		const orig = btn.textContent;
+		navigator.clipboard?.writeText(text).catch(() => {});
+		btn.textContent = "Copied!";
+		setTimeout(() => { btn.textContent = orig; }, 1400);
+	};
+	el.querySelector(".js-copy-bib").addEventListener("click", (e) => copyWithFeedback(e.currentTarget, bibtex));
+	el.querySelector(".js-copy-apa").addEventListener("click", (e) => copyWithFeedback(e.currentTarget, apa));
+
+	// Era comparison table
+	const eraBody = el.querySelector(".js-era-table tbody");
+	eraBody.addEventListener("click", (e) => {
+		const tr = e.target.closest("tr[data-idx]");
+		if (!tr) return;
+		store.set({ dateIndex: +tr.dataset.idx, playing: false });
+	});
+
+	function renderEras(dateIndex) {
+		const rows = [ ...eras, { label: "Current selection", idx: dateIndex, current: true } ];
+		eraBody.innerHTML = rows.map((row) => {
+			const t = data.totals[row.idx];
+			const yr = data.dates[row.idx].getFullYear();
+			const sp = aprSnowForYear(data, yr);
+			const anom = anomalyMAF(t);
+			const active = row.idx === dateIndex;
+			return `<tr data-idx="${row.idx}" class="${row.current ? "is-current" : ""}${active ? " is-active" : ""}" tabindex="0" title="Jump map and timeline to ${fmtMonthLong(data.dates[row.idx])}">
+				<td><strong>${row.label}</strong></td>
+				<td class="num">${fmtMonth(data.dates[row.idx])}</td>
+				<td class="num">${fmtMAF(t.storage).replace(/ AF$/, "")}</td>
+				<td class="num">${fmtPct(t.pct)}</td>
+				<td class="num ${t.ofAvg !== null && t.ofAvg < 0.8 ? "below-avg" : t.ofAvg !== null && t.ofAvg > 1.1 ? "above-avg" : ""}">${t.ofAvg === null ? "—" : fmtPct(t.ofAvg)}</td>
+				<td class="num ${anom !== null && anom < -0.5 ? "below-avg" : anom !== null && anom > 0.5 ? "above-avg" : ""}">${fmtAnomaly(anom)}</td>
+				<td class="num">${t.low}/${t.reporting}</td>
+				<td class="num">${sp === null ? "—" : `${Math.round(sp)}%`}</td>
+			</tr>`;
+		}).join("");
+	}
+
+	// Reservoir-to-Reservoir dual chart + metrics table
+	const cmpSvg = d3.select(el.querySelector(".js-cmp-svg"));
+	const cmpBody = el.querySelector(".js-cmp-table tbody");
+
+	function renderCompare(dateIndex) {
+		const rA = data.byId.get(cmpA);
+		const rB = data.byId.get(cmpB);
+		if (!rA || !rB) return;
+
+		// Draw dual comparison chart (% of capacity, 0-105%)
+		const node = cmpSvg.node();
+		const w = node.clientWidth || 520;
+		const h = node.clientHeight || 132;
+		const x = d3.scaleTime().domain(d3.extent(data.dates)).range([ 32, w - 8 ]);
+		const y = d3.scaleLinear().domain([ 0, 1.05 ]).range([ h - 18, 8 ]);
+		cmpSvg.selectAll("*").remove();
+
+		// Drought bands
+		if (data.droughtPeriods?.length) {
+			const gd = cmpSvg.append("g").attr("class", "chart-droughts");
+			data.droughtPeriods.forEach((dp) => {
+				if (!dp.start || !dp.end) return;
+				const x0 = Math.max(32, x(dp.start));
+				const x1 = Math.min(w - 8, x(dp.end));
+				if (x1 > x0) gd.append("rect").attr("class", "chart-drought-band").attr("x", x0).attr("y", 8).attr("width", x1 - x0).attr("height", h - 26);
+			});
+		}
+
+		// Axes
+		const ga = cmpSvg.append("g").attr("class", "chart-axis");
+		[ 0, 0.5, 1 ].forEach((t) => {
+			ga.append("line").attr("x1", 32).attr("x2", w - 8).attr("y1", y(t)).attr("y2", y(t));
+			ga.append("text").attr("x", 28).attr("y", y(t) + 3).attr("text-anchor", "end").text(`${Math.round(t * 100)}%`);
+		});
+		const years = d3.timeYear.range(d3.timeYear.ceil(data.dates[0]), data.dates[data.dates.length - 1]);
+		const every = years.length * 34 > w ? 3 : 2;
+		years.filter((d) => d.getFullYear() % every === 0).forEach((d) => {
+			ga.append("text").attr("x", x(d)).attr("y", h - 3).attr("text-anchor", "middle").text(d3.timeFormat("%Y")(d));
+		});
+
+		const line = d3.line().defined((v) => v !== null).x((_, i) => x(data.dates[i])).y((v) => y(Math.min(1.05, v)));
+		const sA = rA.series.map((v) => (v === null ? null : v / rA.capacity));
+		const sB = rB.series.map((v) => (v === null ? null : v / rB.capacity));
+		cmpSvg.append("path").attr("class", "cmp-line-a").attr("d", line(sA));
+		cmpSvg.append("path").attr("class", "cmp-line-b").attr("d", line(sB));
+
+		// Current month marker
+		const mx = x(data.dates[dateIndex]);
+		const mk = cmpSvg.append("g").attr("class", "chart-marker").attr("transform", `translate(${mx},0)`);
+		mk.append("line").attr("y1", 6).attr("y2", h - 18);
+		if (sA[dateIndex] !== null) mk.append("circle").attr("class", "cmp-dot-a").attr("r", 3.5).attr("cy", y(Math.min(1.05, sA[dateIndex])));
+		if (sB[dateIndex] !== null) mk.append("circle").attr("class", "cmp-dot-b").attr("r", 3.5).attr("cy", y(Math.min(1.05, sB[dateIndex])));
+
+		// Interactive scrub
+		const hit = cmpSvg.append("rect").attr("class", "chart-hit").attr("x", 32).attr("y", 0).attr("width", Math.max(1, w - 40)).attr("height", h);
+		let scrubbing = false;
+		const jump = (ev) => {
+			const rect = node.getBoundingClientRect();
+			const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left - 32) / Math.max(1, w - 40)));
+			const idx = Math.round(frac * (data.dates.length - 1));
+			if (idx !== store.get().dateIndex) store.set({ dateIndex: idx, playing: false });
+		};
+		hit.on("pointerdown", (ev) => { scrubbing = true; ev.target.setPointerCapture?.(ev.pointerId); jump(ev); })
+			.on("pointermove", (ev) => { if (scrubbing) jump(ev); })
+			.on("pointerup pointercancel", () => { scrubbing = false; });
+
+		// Comparison table rows
+		cmpBody.innerHTML = [ [ rA, "swatch-a" ], [ rB, "swatch-b" ] ].map(([ r, sw ]) => {
+			const pct = pctAt(r, dateIndex);
+			const oa = ofAvgAt(data, r, dateIndex);
+			const st = recordStats(data, r);
+			return `<tr>
+				<td><span class="${sw}"></span><strong>${r.name}</strong> <span class="cmp-sub">${r.county} · ${DAM_TYPES[damTypeOf(r)]}</span></td>
+				<td class="num">${fmtAF(r.capacity)}</td>
+				<td class="num">${fmtAF(r.series[dateIndex])}</td>
+				<td class="num">${fmtPct(pct)}</td>
+				<td class="num ${oa !== null && oa < 0.8 ? "below-avg" : oa !== null && oa > 1.1 ? "above-avg" : ""}">${oa === null ? "—" : fmtPct(oa)}</td>
+				<td class="num">${st.minPct === null ? "—" : `${fmtPct(st.minPct)}<small class="res-when">${st.minMonth}</small>`}</td>
+				<td class="num">${st.maxPct === null ? "—" : `${fmtPct(st.maxPct)}<small class="res-when">${st.maxMonth}</small>`}</td>
+			</tr>`;
+		}).join("");
+	}
+
+	function updateExportLabel(selected) {
+		const r = (selected && data.byId.get(selected)) || data.byId.get(cmpA);
+		expResBtn.textContent = r ? `Download ${r.id} CSV` : "Download Reservoir CSV";
+	}
+
+	function render(s) {
+		renderEras(s.dateIndex);
+		renderCompare(s.dateIndex);
+		updateExportLabel(s.selected);
+	}
+
+	store.subscribe((s, changed) => {
+		if (changed.includes("selected") && s.selected && data.byId.get(s.selected)?.hasData && !data.byId.get(s.selected)?.floodControl) {
+			cmpA = s.selected;
+			selA.value = cmpA;
+		}
+		if (changed.includes("dateIndex") || changed.includes("selected")) render(s);
+	});
+
+	const ro = new ResizeObserver(() => renderCompare(store.get().dateIndex));
+	ro.observe(cmpSvg.node());
+	render(store.get());
+	return { render };
+}

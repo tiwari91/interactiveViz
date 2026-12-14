@@ -4,6 +4,7 @@ import { markColor, fmtAF, fmtPct, fmtMonth } from "./scales.js";
 import { DAM_TYPES, damTypeOf } from "./three/damTypes.js";
 import { reservoirNotes } from "./tooltip.js";
 import { createDamScene } from "./damScene.js";
+import { exportReservoirCSV } from "./research.js";
 
 const d3 = window.d3;
 
@@ -31,6 +32,7 @@ export function createDetailCard(stage, data, store, sound) {
 		<div class="detail-nav">
 			<button type="button" class="detail-step" data-dir="-1" aria-label="Previous reservoir">‹ Prev</button>
 			<button type="button" class="detail-share" aria-label="Copy link to this reservoir">Copy link</button>
+			<button type="button" class="detail-csv" aria-label="Download monthly CSV for this reservoir">CSV</button>
 			<button type="button" class="detail-step" data-dir="1" aria-label="Next reservoir">Next ›</button>
 		</div>
 		<p class="detail-note"></p>`;
@@ -57,6 +59,10 @@ export function createDetailCard(stage, data, store, sound) {
 		shareBtn.textContent = "Copied";
 		clearTimeout(shareTimer);
 		shareTimer = setTimeout(() => { shareBtn.textContent = "Copy link"; }, 1400);
+	});
+	el.querySelector(".detail-csv").addEventListener("click", () => {
+		const r = data.byId.get(store.get().selected);
+		if (r) exportReservoirCSV(data, r);
 	});
 	// Scrubbable sparkline: click or drag across the 15-year chart to jump the timeline to that month.
 	const sparkEl = el.querySelector(".detail-spark");
@@ -110,7 +116,21 @@ export function createDetailCard(stage, data, store, sound) {
 		const y = d3.timeFormat("%Y");
 		const range = `${y(data.dates[0])}–${y(data.dates[data.dates.length - 1])}`;
 		const notes = reservoirNotes(data, r, dateIndex);
-		if (r.hasData) notes.unshift(`${fmtMonth(data.dates[dateIndex])}. Line shows storage as % of capacity, ${range}.`);
+		if (r.hasData) {
+			// Compute calendar-month percentile rank and historical record low for immediate hydrologic context.
+			const cm = data.calMonth[dateIndex];
+			const sameM = r.series.filter((v, k) => v !== null && data.calMonth[k] === cm);
+			let rankNote = "";
+			if (storage !== null && sameM.length >= 4) {
+				const below = sameM.filter((v) => v <= storage).length;
+				const pctRank = Math.round((below / sameM.length) * 100);
+				rankNote = ` ${pctRank}th pct for ${d3.timeFormat("%b")(data.dates[dateIndex])}.`;
+			}
+			let minV = Infinity, minI = -1;
+			r.series.forEach((v, k) => { if (v !== null && v < minV) { minV = v; minI = k; } });
+			const recNote = minI >= 0 ? ` Record low: ${fmtPct(minV / r.capacity)} (${fmtMonth(data.dates[minI])}).` : "";
+			notes.unshift(`${fmtMonth(data.dates[dateIndex])}.${rankNote}${recNote} Line shows storage as % of capacity, ${range}.`);
+		}
 		if (r.capacity !== r.capacity2016) notes.push(`Capacity from ${r.capacitySource}.`);
 		if (r.note && !r.floodControl) notes.push(r.note);
 		el.querySelector(".detail-note").textContent = notes.join(" ");
@@ -143,6 +163,14 @@ export function createDetailCard(stage, data, store, sound) {
 		const pts = r.series.map((v, k) => ({ d: data.dates[k], p: v === null ? null : Math.min(1.05, v / r.capacity) }));
 		const line = d3.line().defined((d) => d.p !== null).x((d) => x(d.d)).y((d) => y(d.p)).curve(d3.curveMonotoneX);
 		const area = d3.area().defined((d) => d.p !== null).x((d) => x(d.d)).y0(h - 12).y1((d) => y(d.p)).curve(d3.curveMonotoneX);
+		if (data.droughtPeriods?.length) {
+			data.droughtPeriods.forEach((dp) => {
+				if (!dp.start || !dp.end) return;
+				const x0 = Math.max(0, x(dp.start));
+				const x1 = Math.min(w, x(dp.end));
+				if (x1 > x0) svg.append("rect").attr("class", "chart-drought-band").attr("x", x0).attr("y", 11).attr("width", x1 - x0).attr("height", h - 23);
+			});
+		}
 		svg.append("line").attr("class", "spark-full").attr("x1", 0).attr("x2", w).attr("y1", y(1)).attr("y2", y(1));
 		// Seasonal average for each calendar month (reported values only), as a share of capacity.
 		const avgPts = r.avgByMonth ? data.dates.map((d, k) => { const a = r.avgByMonth[data.calMonth[k]]; return { d, p: a ? Math.min(1.05, a / r.capacity) : null }; }) : [];

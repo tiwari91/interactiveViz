@@ -10,29 +10,34 @@ const SEGMENTS = 28;
 function builder(THREE) {
 	const pos = [];
 	const col = [];
+	const matType = [];
 	const c = new THREE.Color();
-	const tri = (a, b, d, color) => {
+	const tri = (a, b, d, color, mt = 0) => {
 		pos.push(...a, ...b, ...d);
-		for (let i = 0; i < 3; i++) col.push(color.r, color.g, color.b);
+		for (let i = 0; i < 3; i++) {
+			col.push(color.r, color.g, color.b);
+			matType.push(mt);
+		}
 	};
-	const quad = (a, b, d, e, color) => {
-		tri(a, b, d, color);
-		tri(a, d, e, color);
+	const quad = (a, b, d, e, color, mt = 0) => {
+		tri(a, b, d, color, mt);
+		tri(a, d, e, color, mt);
 	};
 	return {
 		pos,
 		col,
+		matType,
 		c,
 		quad,
-		// Axis-aligned-in-plan box given centre, plan axes, size and colours.
-		box(center, ax, az, sx, sy, sz, side, top) {
+		// Axis-aligned-in-plan box given centre, plan axes, size (sx along ax, sy vertical, sz along az) and colours.
+		box(center, ax, az, sx, sy, sz, side, top, sideMat = 0, topMat = sideMat) {
 			const [ x, y, z ] = center;
 			const p = (i, j, k) => [ x + ax[0] * i * sx / 2 + az[0] * k * sz / 2, y + j * sy, z + ax[1] * i * sx / 2 + az[1] * k * sz / 2 ];
-			quad(p(-1, 1, -1), p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), top);
-			quad(p(-1, 0, -1), p(1, 0, -1), p(1, 1, -1), p(-1, 1, -1), side);
-			quad(p(1, 0, 1), p(-1, 0, 1), p(-1, 1, 1), p(1, 1, 1), side);
-			quad(p(-1, 0, 1), p(-1, 0, -1), p(-1, 1, -1), p(-1, 1, 1), side);
-			quad(p(1, 0, -1), p(1, 0, 1), p(1, 1, 1), p(1, 1, -1), side);
+			quad(p(-1, 1, -1), p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), top, topMat);
+			quad(p(-1, 0, -1), p(1, 0, -1), p(1, 1, -1), p(-1, 1, -1), side, sideMat);
+			quad(p(1, 0, 1), p(-1, 0, 1), p(-1, 1, 1), p(1, 1, 1), side, sideMat);
+			quad(p(-1, 0, 1), p(-1, 0, -1), p(-1, 1, -1), p(-1, 1, 1), side, sideMat);
+			quad(p(1, 0, -1), p(1, 0, 1), p(1, 1, 1), p(1, 1, -1), side, sideMat);
 		},
 	};
 }
@@ -41,19 +46,22 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 	const surface = world ? groundSurface(basins, world) : null;
 	const B = builder(THREE);
 	const C = {
-		concrete: new THREE.Color(0xc9c4ba),
-		concreteLift: new THREE.Color(0xb5afa4),
-		stain: new THREE.Color(0x8d877d),
-		damp: new THREE.Color(0x7c776e),
-		parapet: new THREE.Color(0xe2ded6),
-		chute: new THREE.Color(0xa29d93),
-		road: new THREE.Color(0x5d5d5b),
-		riprap: new THREE.Color(0x8d8579),
-		riprapDark: new THREE.Color(0x6f685f),
-		grass: new THREE.Color(0x76725f),
-		rock: new THREE.Color(0x8a857e),
-		roof: new THREE.Color(0x4a4d52),
-		house: new THREE.Color(0xbdb5a8),
+		concrete: new THREE.Color(0xc2bbb0),
+		concreteLift: new THREE.Color(0xaaa296),
+		stain: new THREE.Color(0x827b70),
+		damp: new THREE.Color(0x6e685f),
+		parapet: new THREE.Color(0xd2cbc0),
+		chute: new THREE.Color(0x9b958a),
+		road: new THREE.Color(0x52524f),
+		riprap: new THREE.Color(0x8c8273),
+		riprapDark: new THREE.Color(0x635b50),
+		grass: new THREE.Color(0x847a5d),
+		rock: new THREE.Color(0x7c7468),
+		roof: new THREE.Color(0x4a4e54),
+		house: new THREE.Color(0xb6ae9f),
+		gate: new THREE.Color(0x3a424b),
+		window: new THREE.Color(0x27313b),
+		bridge: new THREE.Color(0xbab3a6),
 	};
 	const foamSpots = [];
 	const info = new Map();
@@ -109,14 +117,20 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 				}
 				return B.c;
 			}
-			if (type === "rockfill" || face === 0) return B.c.copy(C.riprap).lerp(C.riprapDark, 0.2 + n * 0.25);
-			// Earthfill downstream face: grass with a few horizontal berms.
-			const berm = Math.abs(Math.sin(frac * Math.PI * 3)) < 0.12;
-			return B.c.copy(C.grass).lerp(C.rock, n * 0.3).multiplyScalar(berm ? 0.82 : 1);
+			if (type === "rockfill" || face === 0) return B.c.copy(C.riprap).lerp(C.riprapDark, 0.25 + n * 0.12);
+			// Earthfill downstream face: warm foothill earth/grass with subtle horizontal berms.
+			const berm = Math.abs(Math.sin(frac * Math.PI * 3)) < 0.09;
+			return B.c.copy(C.grass).lerp(C.rock, n * 0.22).multiplyScalar(berm ? 0.88 : 1);
 		};
 
+		const faceMat = (face) => {
+			if (face === 1) return 3;
+			if (concrete) return 0;
+			if (type === "rockfill" || face === 0) return 1;
+			return 2;
+		};
 		// Wall surface, face by face, with a few rows so colour noise reads as texture.
-		const ROWS = concrete ? 8 : 5;
+		const ROWS = concrete ? 8 : 6;
 		const pt = (i, sx, frac) => {
 			const t = i / SEGMENTS;
 			const [ u, v ] = axisAt(t);
@@ -128,6 +142,7 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 			const s0 = section(crest - bottoms[i]);
 			const s1 = section(crest - bottoms[i + 1]);
 			for (let f = 0; f < 3; f++) {
+				const mt = faceMat(f);
 				for (let r = 0; r < ROWS; r++) {
 					const lerp = (s, k) => [ s[f][0] + (s[f + 1][0] - s[f][0]) * k, s[f][1] + (s[f + 1][1] - s[f][1]) * k ];
 					const a0 = lerp(s0, r / ROWS);
@@ -138,25 +153,31 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 					const p01 = pt(i, a1[0], a1[1]);
 					const p10 = pt(i + 1, b0[0], b0[1]);
 					const p11 = pt(i + 1, b1[0], b1[1]);
-					B.quad(p00, p10, p11, p01, faceColor(f, p00[1], i / SEGMENTS, (a0[1] + a1[1]) / 2));
+					B.quad(p00, p10, p11, p01, faceColor(f, p00[1], i / SEGMENTS, (a0[1] + a1[1]) / 2), mt);
 				}
 			}
 		}
-		// End caps (mostly buried in the abutments).
+		// End caps (buried in the abutments; match the dam's own material so earthfill ends never show grey concrete).
 		for (const i of [ 0, SEGMENTS ]) {
 			const s = section(crest - bottoms[i]);
 			const ps = s.map(([ sx, fr ]) => pt(i, sx, fr));
-			B.quad(ps[0], ps[1], ps[2], ps[3], C.concreteLift);
+			B.quad(ps[0], ps[1], ps[2], ps[3], concrete ? C.concreteLift : C.riprap, concrete ? 0 : 1);
 		}
 
-		// Parapet walls along both edges of the crest road.
+		// Parapet walls along both edges of the crest road (with real thickness so they read as solid concrete curbs).
+		const pOffs = concrete ? [ 0, tc ] : [ -tc, tc ];
+		const ph = 0.08 + 0.018 * hMax / 6;
+		const pw = Math.min(0.055, tc * 0.22);
 		for (let i = 0; i < SEGMENTS; i++) {
-			for (const off of [ 0, tc ]) {
+			for (const off of pOffs) {
 				const p0 = pt(i, off, 1);
 				const p1 = pt(i + 1, off, 1);
-				const ph = 0.09 + 0.02 * hMax / 6;
+				const q0 = pt(i, off + (off <= 0 ? pw : -pw), 1);
+				const q1 = pt(i + 1, off + (off <= 0 ? pw : -pw), 1);
 				const up = (p) => [ p[0], p[1] + ph, p[2] ];
-				B.quad(p0, p1, up(p1), up(p0), C.parapet);
+				B.quad(p0, p1, up(p1), up(p0), C.parapet, 0);
+				B.quad(q1, q0, up(q0), up(q1), C.concreteLift, 0);
+				B.quad(up(p0), up(p1), up(q1), up(q0), C.parapet, 0);
 			}
 		}
 
@@ -203,22 +224,37 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 		})();
 		const scale = Math.max(0.6, hw / 4);
 
-		// Powerhouse at the toe: main turbine hall, rooftop parapet & crane housing, plus transformer bay.
+		// Powerhouse at the toe: deep foundation plinth, main concrete turbine hall with dark bay
+		// windows, rooftop parapet, crane penthouse, and transformer/switchyard annex.
 		const [ phx, phz ] = bs.toWorld(mu - toe - 0.55 * scale, mv + hw * 0.25);
 		const phy = groundAt(mu - toe - 0.55 * scale, mv + hw * 0.25) - 0.05;
-		B.box([ phx, phy, phz ], ev, down, 0.92 * scale, 0.52 * scale, 0.52 * scale, C.house, C.roof);
-		// Rooftop parapet trim & raised turbine crane penthouse
-		B.box([ phx, phy + 0.52 * scale, phz ], ev, down, 0.96 * scale, 0.56 * scale, 0.06 * scale, C.parapet, C.roof);
+		// Grounded concrete foundation skirt so the building never floats on sloped canyon banks.
+		B.box([ phx, phy - 0.42 * scale, phz ], ev, down, 0.98 * scale, 0.48 * scale, 0.58 * scale, C.concreteLift, C.concreteLift, 0, 0);
+		// Main turbine hall
+		B.box([ phx, phy, phz ], ev, down, 0.92 * scale, 0.46 * scale, 0.52 * scale, C.house, C.roof, 0, 4);
+		// Recessed turbine-bay windows along the downstream facade
+		const [ wx, wz ] = bs.toWorld(mu - toe - 0.81 * scale, mv + hw * 0.25);
+		B.box([ wx, phy + 0.14 * scale, wz ], ev, down, 0.72 * scale, 0.16 * scale, 0.04 * scale, C.window, C.window, 4, 4);
+		// Rooftop parapet trim (correctly proportioned: sx wide, sy low rim, sz deep)
+		B.box([ phx, phy + 0.46 * scale, phz ], ev, down, 0.96 * scale, 0.07 * scale, 0.56 * scale, C.parapet, C.roof, 0, 4);
+		// Raised gantry crane penthouse
 		const [ crx, crz ] = bs.toWorld(mu - toe - 0.52 * scale, mv + hw * 0.25 - 0.14 * scale);
-		B.box([ crx, phy + 0.58 * scale, crz ], ev, down, 0.42 * scale, 0.26 * scale, 0.16 * scale, C.parapet, C.roof);
+		B.box([ crx, phy + 0.53 * scale, crz ], ev, down, 0.44 * scale, 0.16 * scale, 0.28 * scale, C.concreteLift, C.roof, 0, 4);
 		// Downstream transformer / switchyard annex
 		const [ tbx, tbz ] = bs.toWorld(mu - toe - 0.88 * scale, mv + hw * 0.25 + 0.18 * scale);
-		B.box([ tbx, phy, tbz ], ev, down, 0.46 * scale, 0.24 * scale, 0.26 * scale, C.chute, C.road);
-		// Embankment dams get a concrete intake/control tower near the upstream crest.
+		B.box([ tbx, phy - 0.25 * scale, tbz ], ev, down, 0.46 * scale, 0.46 * scale, 0.26 * scale, C.chute, C.road, 0, 4);
+		// Embankment dams get a vertical concrete intake/control tower with an access footbridge to the crest.
 		if (!concrete) {
-			const [ itx, itz ] = bs.toWorld(mu + 0.35 * scale, mv - hw * 0.28);
-			const ity = Math.min(crest - 0.1, groundAt(mu + 0.35 * scale, mv - hw * 0.28));
-			B.box([ itx, ity, itz ], ev, down, 0.24 * scale, 0.24 * scale, Math.max(0.5 * scale, crest - ity + 0.35 * scale), C.parapet, C.roof);
+			const itU = mu + 0.36 * scale;
+			const itV = mv - hw * 0.26;
+			const [ itx, itz ] = bs.toWorld(itU, itV);
+			const ity = Math.min(crest - 0.2, groundAt(itU, itV) - 0.35);
+			const towerH = Math.max(0.55 * scale, crest - ity + 0.26 * scale);
+			B.box([ itx, ity, itz ], ev, down, 0.22 * scale, towerH, 0.22 * scale, C.concrete, C.roof, 0, 4);
+			B.box([ itx, ity + towerH, itz ], ev, down, 0.26 * scale, 0.07 * scale, 0.26 * scale, C.concreteLift, C.roof, 0, 4);
+			// Slim access bridge from intake tower to crest road
+			const [ brx, brz ] = bs.toWorld((itU + mu) * 0.5, itV);
+			B.box([ brx, crest + 0.02, brz ], ev, down, 0.11 * scale, 0.06 * scale, Math.max(0.2, itU - mu), C.bridge, C.road, 0, 3);
 		}
 
 		let spillTop;
@@ -227,13 +263,21 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 		let chuteWidth = 0;
 		let chuteClear = null;
 		if (concrete) {
-			// Gated crest spillway: piers across the middle of the wall.
+			// Gated crest spillway: weathered piers, dark steel radial gates between them, and a crest bridge deck.
 			for (let p = 0; p < 6; p++) {
 				const t = 0.38 + p * 0.048;
 				const [ u, v ] = axisAt(t);
 				const [ x, z ] = bs.toWorld(u - tc * 0.5, v);
-				B.box([ x, crest, z ], ev, down, 0.14 * scale, 0.2 * scale, tc * 1.05, C.concrete, C.concreteLift);
+				B.box([ x, crest, z ], ev, down, 0.13 * scale, 0.22 * scale, tc * 1.12, C.concreteLift, C.parapet, 0, 0);
+				if (p < 5) {
+					const [ gu, gv ] = axisAt(t + 0.024);
+					const [ gx, gz ] = bs.toWorld(gu - tc * 0.58, gv);
+					B.box([ gx, crest - 0.02, gz ], ev, down, 0.048 * hw * 1.7, 0.16 * scale, tc * 0.42, C.gate, C.gate, 4, 4);
+				}
 			}
+			const [ bu, bv ] = axisAt(0.5);
+			const [ bx, bz ] = bs.toWorld(bu - tc * 0.5, bv);
+			B.box([ bx, crest + 0.22 * scale, bz ], ev, down, 0.26 * hw * 2.0, 0.06 * scale, tc * 1.18, C.bridge, C.road, 0, 3);
 			const [ u1, v1 ] = axisAt(0.5);
 			const [ x1, z1 ] = bs.toWorld(u1 - tc, v1);
 			spillTop = [ x1, crest, z1 ];
@@ -270,9 +314,10 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 					const [ x, z ] = bs.toWorld(u, v);
 					return [ x, y, z ];
 				};
-				B.quad(P(ua, sv - w, ya), P(ua, sv + w, ya), P(ub, sv + w, yb), P(ub, sv - w, yb), B.c.copy(C.chute).multiplyScalar(0.94 + 0.08 * hash2(k, seed)));
-				B.quad(P(ua, sv - w, ya + 0.18), P(ua, sv - w, ya), P(ub, sv - w, yb), P(ub, sv - w, yb + 0.18), C.concreteLift);
-				B.quad(P(ua, sv + w, ya), P(ua, sv + w, ya + 0.18), P(ub, sv + w, yb + 0.18), P(ub, sv + w, yb), C.concreteLift);
+				B.quad(P(ua, sv - w, ya), P(ua, sv + w, ya), P(ub, sv + w, yb), P(ub, sv - w, yb), B.c.copy(C.chute).multiplyScalar(0.94 + 0.08 * hash2(k, seed)), 0);
+				// Grounded training walls extending slightly below the floor so the chute never looks paper-thin.
+				B.quad(P(ua, sv - w, ya + 0.17), P(ua, sv - w, ya - 0.16), P(ub, sv - w, yb - 0.16), P(ub, sv - w, yb + 0.17), C.concreteLift, 0);
+				B.quad(P(ua, sv + w, ya - 0.16), P(ua, sv + w, ya + 0.17), P(ub, sv + w, yb + 0.17), P(ub, sv + w, yb - 0.16), C.concreteLift, 0);
 			}
 			const [ x0, z0 ] = bs.toWorld(pts[0][0], sv);
 			const [ x1, z1 ] = bs.toWorld(pts[14][0], sv);
@@ -284,16 +329,24 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 			});
 			chuteWidth = 0.34 * scale;
 			chuteClear = Math.min(...pts.map(([ u, y ]) => y - under(u)));
-			// Headworks: a gated control structure across the top of the chute.
+			// Headworks: grounded concrete weir, dark steel radial gates, weathered piers, and continuous bridge deck.
 			const [ hx, hz ] = bs.toWorld(pts[0][0] + 0.15, sv);
-			B.box([ hx, pts[0][1] - 0.1, hz ], ev, down, 0.36 * scale * 2.4, 0.42, 0.35, C.concreteLift, C.road);
+			B.box([ hx, pts[0][1] - 0.32, hz ], ev, down, cw * 2.35, 0.56, 0.38, C.concreteLift, C.chute, 0, 0);
+			// Dark steel gates spanning the bays
+			B.box([ hx, pts[0][1] + 0.08, hz ], ev, down, cw * 1.95, 0.24, 0.22, C.gate, C.gate, 4, 4);
 			for (let g = -2; g <= 2; g++) {
 				const [ gx, gz ] = bs.toWorld(pts[0][0] + 0.15, sv + g * 0.17 * scale);
-				B.box([ gx, pts[0][1] + 0.3, gz ], ev, down, 0.07, 0.25, 0.4, C.concrete, C.parapet);
+				B.box([ gx, pts[0][1] + 0.08, gz ], ev, down, 0.075, 0.32, 0.42, C.concrete, C.concreteLift, 0, 0);
 			}
-			// Stilling basin at the foot.
+			// Bridge deck across headworks piers
+			B.box([ hx, pts[0][1] + 0.39, hz ], ev, down, cw * 2.45, 0.06, 0.32, C.bridge, C.road, 0, 3);
+			// Grounded stilling basin at the foot with energy-dissipating baffle blocks.
 			const [ bx, bz ] = bs.toWorld(pts[14][0] - 0.3, sv);
-			B.box([ bx, pts[14][1] - 0.05, bz ], ev, down, 0.36 * scale * 3, 0.16, 0.9, C.concreteLift, C.chute);
+			B.box([ bx, pts[14][1] - 0.22, bz ], ev, down, cw * 2.8, 0.32, 0.9, C.concreteLift, C.chute, 0, 0);
+			for (const bo of [ -0.45, 0, 0.45 ]) {
+				const [ bfx, bfz ] = bs.toWorld(pts[14][0] - 0.22, sv + bo * cw);
+				B.box([ bfx, pts[14][1] + 0.08, bfz ], ev, down, 0.11 * scale, 0.12, 0.14, C.concrete, C.concreteLift, 0, 0);
+			}
 		}
 
 		// Foam: outlet below the dam, and the spillway when the lake is nearly full.
@@ -317,36 +370,106 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 	const geom = new THREE.BufferGeometry();
 	geom.setAttribute("position", new THREE.Float32BufferAttribute(B.pos, 3));
 	geom.setAttribute("color", new THREE.Float32BufferAttribute(B.col, 3));
+	geom.setAttribute("aMat", new THREE.Float32BufferAttribute(B.matType, 1));
 	geom.computeVertexNormals();
-	const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02, side: THREE.DoubleSide });
-	// Concrete texture in world space: formwork lifts and joints, mottling, speckle and
-	// rain streaks. Applied only to the light, unsaturated (concrete) surfaces.
+	const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.03, side: THREE.DoubleSide });
+	// World-space procedural material detail + bump normals for every dam surface:
+	// 0 = weathered concrete (lifts, joints, seepage streaks), 1 = tumbled granite riprap boulders,
+	// 2 = terraced earthfill / foothill grass berms, 3 = asphalt crest road, 4 = dark steel / roof.
 	mat.onBeforeCompile = (sh) => {
 		sh.vertexShader = sh.vertexShader
-			.replace("#include <common>", "#include <common>\nvarying vec3 vDamW;")
-			.replace("#include <begin_vertex>", "#include <begin_vertex>\nvDamW = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+			.replace("#include <common>", "#include <common>\nattribute float aMat;\nvarying vec3 vDamW;\nvarying float vMat;")
+			.replace("#include <begin_vertex>", "#include <begin_vertex>\nvDamW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvMat = aMat;");
 		sh.fragmentShader = sh.fragmentShader
 			.replace("#include <common>", `#include <common>
 varying vec3 vDamW;
+varying float vMat;
+float gDamBump;
 float dh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float dn(vec2 p) {
 	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(dh(i), dh(i + vec2(1, 0)), f.x), mix(dh(i + vec2(0, 1)), dh(i + vec2(1, 1)), f.x), f.y);
+	return mix(mix(dh(i), dh(i + vec2(1.0, 0.0)), f.x), mix(dh(i + vec2(0.0, 1.0)), dh(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+// Cellular rock/cobble height for upstream riprap & rockfill embankments.
+float dRock(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p);
+	float d1 = 8.0, d2 = 8.0;
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			vec2 g = vec2(float(x), float(y));
+			vec2 o = vec2(dh(i + g), dh(i + g + vec2(17.3, 41.9)));
+			float d = length(g + o - f);
+			if (d < d1) { d2 = d1; d1 = d; }
+			else if (d < d2) { d2 = d; }
+		}
+	}
+	return clamp((d2 - d1) * 1.4, 0.0, 1.0);
 }`)
 			.replace("#include <color_fragment>", `#include <color_fragment>
 {
 	vec3 c = diffuseColor.rgb;
-	float lum = dot(c, vec3(0.3, 0.59, 0.11));
-	float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-	float concrete = step(0.22, lum) * step(sat, 0.08);
-	float along = vDamW.x + vDamW.z;
-	float lift = smoothstep(0.46, 0.5, abs(fract(vDamW.y * 2.2) - 0.5));
-	float joint = smoothstep(0.485, 0.5, abs(fract(along * 0.55) - 0.5));
-	float blotch = dn(vec2(along * 1.1, vDamW.y * 0.9)) * 0.6 + dn(vec2(along * 3.3, vDamW.y * 2.7)) * 0.4;
-	float speck = dh(floor(vec2(along * 40.0, vDamW.y * 40.0)));
-	float streak = smoothstep(0.55, 0.92, dn(vec2(along * 7.0, vDamW.y * 0.35)));
-	float k = (0.9 + 0.16 * blotch) * (0.97 + 0.05 * speck) * (1.0 - 0.16 * lift - 0.12 * joint) * (1.0 - 0.14 * streak);
-	diffuseColor.rgb = c * mix(1.0, k, concrete);
+	float along = vDamW.x * 0.72 + vDamW.z * 0.69;
+	float crossA = vDamW.x * 0.69 - vDamW.z * 0.72;
+	gDamBump = 0.0;
+	if (vMat < 0.5) {
+		// Weathered concrete: formwork lifts, vertical monolith joints, blotches, rain streaks.
+		float lift = smoothstep(0.45, 0.5, abs(fract(vDamW.y * 2.4) - 0.5));
+		float joint = smoothstep(0.482, 0.5, abs(fract(along * 0.58) - 0.5));
+		float blotch = dn(vec2(along * 1.1, vDamW.y * 0.9)) * 0.6 + dn(vec2(along * 3.4, vDamW.y * 2.8)) * 0.4;
+		float speck = dn(vec2(along * 26.0, vDamW.y * 26.0));
+		float streak = smoothstep(0.56, 0.92, dn(vec2(along * 6.5, vDamW.y * 0.35)));
+		float k = (0.88 + 0.18 * blotch) * (0.95 + 0.09 * speck) * (1.0 - 0.17 * lift - 0.13 * joint) * (1.0 - 0.16 * streak);
+		diffuseColor.rgb = c * k;
+		gDamBump = (blotch * 0.4 + speck * 0.3 - lift * 0.6 - joint * 0.5) * 0.22;
+	} else if (vMat < 1.5) {
+		// Riprap / rockfill: coarse angular granite boulders sampled isotropically in world space (no horizontal banding).
+		vec2 rp = vDamW.xz * 2.4 + vec2(vDamW.y * 1.15, -vDamW.y * 0.95);
+		float r1 = dRock(rp * 1.9);
+		float r2 = dRock(rp * 4.1 + 3.7);
+		float rock = r1 * 0.65 + r2 * 0.35;
+		float tone = dn(rp * 1.4 + 2.1);
+		vec3 warm = c * vec3(1.09, 1.04, 0.96);
+		vec3 cool = c * vec3(0.85, 0.88, 0.92);
+		vec3 stone = mix(cool, warm, tone);
+		diffuseColor.rgb = stone * (0.68 + 0.44 * smoothstep(0.06, 0.65, rock));
+		gDamBump = rock * 0.48;
+	} else if (vMat < 2.5) {
+		// Earthfill downstream face: compacted foothill soil, gentle drainage berms, natural grass patches.
+		vec2 ep = vDamW.xz * 1.2 + vec2(vDamW.y * 0.7, vDamW.y * 0.5);
+		float berm = smoothstep(0.42, 0.5, abs(fract(vDamW.y * 1.1) - 0.5));
+		float grass = dn(ep * 1.6) * 0.6 + dn(ep * 4.8) * 0.4;
+		float grain = dn(vDamW.xz * 14.0);
+		vec3 drySoil = c * vec3(1.06, 0.98, 0.86);
+		vec3 scrub = c * vec3(0.76, 0.84, 0.64);
+		vec3 col = mix(drySoil, scrub, smoothstep(0.35, 0.75, grass));
+		col *= (0.88 + 0.2 * grain) * (1.0 - 0.1 * berm);
+		diffuseColor.rgb = col;
+		gDamBump = (grain * 0.3 + grass * 0.2 - berm * 0.35) * 0.24;
+	} else if (vMat < 3.5) {
+		// Asphalt crest road: dark aggregate grain + subtle weathering.
+		float gr = dn(vDamW.xz * 18.0) * 0.6 + dn(vDamW.xz * 5.0) * 0.4;
+		diffuseColor.rgb = c * (0.86 + 0.24 * gr);
+		gDamBump = gr * 0.06;
+	} else {
+		// Steel radial gates / powerhouse roof / architectural bays: clean matte weathering, no moire.
+		float w = dn(vDamW.xz * 3.5 + vDamW.y * 2.0);
+		diffuseColor.rgb = c * (0.92 + 0.14 * w);
+		gDamBump = w * 0.04;
+	}
+}`)
+			.replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+{
+	vec3 dpx = dFdx(-vViewPosition);
+	vec3 dpy = dFdy(-vViewPosition);
+	float dbx = dFdx(gDamBump);
+	float dby = dFdy(gDamBump);
+	vec3 r1 = cross(dpy, normal);
+	vec3 r2 = cross(normal, dpx);
+	float det = dot(dpx, r1);
+	if (abs(det) > 1e-6) {
+		vec3 surfGrad = sign(det) * (dbx * r1 + dby * r2);
+		normal = normalize(abs(det) * normal - surfGrad * 0.28);
+	}
 }`);
 	};
 	const mesh = new THREE.Mesh(geom, mat);

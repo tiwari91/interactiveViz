@@ -76,10 +76,16 @@ const FRAG = `
 	varying float vYl;
 	float gDist;
 
+	float whash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+	float wnoise(vec2 p) {
+		vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+		return mix(mix(whash(i), whash(i + vec2(1.0, 0.0)), f.x), mix(whash(i + vec2(0.0, 1.0)), whash(i + vec2(1.0, 1.0)), f.x), f.y);
+	}
+
 	// Each wave fades out with distance before it can alias into moire.
 	vec3 wave(vec2 p, vec2 dir, float freq, float speed, float amp) {
 		float ph = dot(p, dir) * freq + uTime * speed;
-		float lod = 1.0 / (1.0 + gDist * freq * uScale * 0.02);
+		float lod = 1.0 / (1.0 + gDist * freq * uScale * 0.011);
 		return vec3(dir * cos(ph) * freq * amp, sin(ph) * amp) * lod;
 	}
 
@@ -93,42 +99,53 @@ const FRAG = `
 			float ta = (vUv.y - 0.5) / vArch.y;
 			if (vUv.x < vArch.x * max(0.0, 1.0 - ta * ta)) discard;
 		}
-		// Water depth from the lake's bed map (depth below full pool): soft shoreline and
+		// Water depth from the lake's bed map (depth below full pool): crisp organic shoreline and
 		// shallow-to-deep colour.
 		float depth = 6.0;
+		float shoreN = 0.0;
 		if (vRow >= 0.0) {
 			float below = texture2D(uBed, vec2(vUv.x, (vRow + vUv.y) / uRows)).r * uBedScale;
+			shoreN = (wnoise(vWorld.xz * 2.4) - 0.5) * 0.035;
 			depth = vYl - (vFull - below);
 			if (depth < 0.0) discard;
 		}
 		gDist = length(cameraPosition - vWorld);
 		vec2 p = vWorld.xz * uScale;
-		vec3 g = wave(p, normalize(vec2(0.8, 0.6)), 1.9, 1.3, 0.032)
-			+ wave(p, normalize(vec2(0.35, -0.94)), 2.4, 1.1, 0.026)
-			+ wave(p, normalize(vec2(-0.5, 0.9)), 3.1, 1.9, 0.03)
-			+ wave(p, normalize(vec2(0.97, -0.25)), 4.3, 2.2, 0.018)
-			+ wave(p, normalize(vec2(0.2, -1.0)), 5.7, 2.6, 0.016)
-			+ wave(p, normalize(vec2(-0.9, -0.3)), 9.3, 3.4, 0.009);
+		// Organic domain warp breaks up regular sine-wave grids into natural wind-driven chop.
+		vec2 warp = vec2(wnoise(p * 0.75 + uTime * 0.08), wnoise(p * 0.75 + vec2(5.2, -3.1) - uTime * 0.06)) - 0.5;
+		vec2 pw = p + warp * 0.95;
+		// Wind-gust patches modulate ripple energy across the lake surface so it never looks uniform.
+		float gust = 0.68 + 0.64 * wnoise(vWorld.xz * 0.19 + vec2(uTime * 0.04, -uTime * 0.02));
+		vec3 g = wave(pw, normalize(vec2(0.83, 0.55)), 2.3, 1.15, 0.028)
+			+ wave(pw, normalize(vec2(0.28, -0.96)), 3.7, 1.05, 0.024)
+			+ wave(pw, normalize(vec2(-0.62, 0.78)), 5.3, 1.65, 0.02)
+			+ wave(pw, normalize(vec2(0.95, -0.31)), 8.4, 2.1, 0.014)
+			+ wave(pw, normalize(vec2(0.15, -0.99)), 13.1, 2.6, 0.009)
+			+ wave(pw, normalize(vec2(-0.88, -0.47)), 19.3, 3.2, 0.006);
+		g *= gust;
 		vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
 		vec3 V = normalize(cameraPosition - vWorld);
 		float ndv = max(dot(n, V), 0.0);
-		float fres = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
+		float fres = 0.035 + 0.965 * pow(1.0 - ndv, 4.8);
 		vec3 R = reflect(-V, n);
 		vec3 sky = mix(uSkyHorizon, uSkyTop, clamp(R.y * 1.4, 0.0, 1.0));
-		// Shallows show the bed through clearer, lighter water; deep water is dark.
-		float deepness = vRow >= 0.0 ? smoothstep(0.08, 1.3, depth) : 0.6;
-		vec3 shallowCol = mix(uShallow * 1.25, uSand * (1.0 - 0.75 * uLift), 0.3 * (1.0 - smoothstep(0.0, 0.8, depth)));
-		vec3 body = mix(shallowCol, uDeep * mix(0.85, 0.6, uLift), deepness) * (0.92 + 0.16 * g.z / 0.1);
-		body = mix(body, vTint, uTintMix);
+		// Shallows show warm sandy/mineral bed through clear natural teal water; deep water is rich Sierra blue-teal.
+		float deepness = vRow >= 0.0 ? smoothstep(0.04, 0.95, depth) : 0.6;
+		vec3 shallowCol = mix(uShallow * 1.05, uSand * (1.0 - 0.75 * uLift), 0.34 * (1.0 - smoothstep(0.0, 0.45, depth)));
+		vec3 body = mix(shallowCol, uDeep * mix(0.94, 0.6, uLift), deepness) * (0.94 + 0.12 * g.z / 0.1);
+		// Keep the subtle % full tint for state overview; close up, water stays natural blue-teal (never muddy purple).
+		body = mix(body, vTint, uTintMix * smoothstep(45.0, 220.0, gDist));
 		// Night: the water body goes dark and the surface is mostly reflection.
 		body *= 1.0 - 0.6 * uLift;
-		vec3 col = mix(body, sky, fres * mix(0.75, 0.95, uLift));
-		// A thin lapping line right at the water's edge.
-		float lap = vRow >= 0.0 ? smoothstep(0.0, 0.05, depth) * (1.0 - smoothstep(0.06, 0.22, depth)) : 0.0;
-		col = mix(col, uFoamCol * (1.0 - 0.8 * uLift), lap * (0.1 + 0.06 * sin(uTime * 1.3 + vWorld.x * 0.7 + vWorld.z * 0.5)));
-		float spec = pow(max(dot(R, uSunDir), 0.0), 260.0);
-		// The sun's glint; at night the moon's is much fainter.
-		col += uSunColor * spec * 2.4 * (1.0 - 0.85 * uLift);
+		vec3 col = mix(body, sky, fres * mix(0.72, 0.94, uLift));
+		// Delicate broken lapping foam right along the water's edge.
+		float lapN = wnoise(vWorld.xz * 4.5 + vec2(uTime * 0.25, -uTime * 0.18));
+		float lap = vRow >= 0.0 ? smoothstep(0.005, 0.03, depth) * (1.0 - smoothstep(0.035, 0.13, depth)) : 0.0;
+		col = mix(col, uFoamCol * (1.0 - 0.8 * uLift), lap * smoothstep(0.28, 0.78, lapN) * (0.28 + 0.14 * sin(uTime * 1.5 + vWorld.x * 0.9 + vWorld.z * 0.7)));
+		float spec = pow(max(dot(R, uSunDir), 0.0), 220.0);
+		float specSoft = pow(max(dot(R, uSunDir), 0.0), 36.0);
+		// The sun's glint + gentle wind-ripple shimmer; at night the moon's is much fainter.
+		col += uSunColor * (spec * 2.3 + specSoft * 0.14 * gust) * (1.0 - 0.85 * uLift);
 		col += vec3(0.9, 0.95, 1.0) * vHi * mix(0.05, 0.012, uLift);
 		// Night: moonlit sheen so water still reads against dark land.
 		// Moonlight: a broad soft sheen on the water as well as the sharp glint.
@@ -144,7 +161,7 @@ const FRAG = `
 			col += uLift * uSunColor * (path * 0.12 * (1.0 - ndv) * (1.0 - ndv) + disc * 0.3);
 		}
 		float fog = smoothstep(uFogNear, uFogFar, gDist);
-		float edgeA = vRow >= 0.0 ? smoothstep(0.0, 0.3, depth) : 1.0;
+		float edgeA = vRow >= 0.0 ? smoothstep(0.0, 0.11, depth + shoreN) : 1.0;
 		gl_FragColor = vec4(mix(col, uFogColor, fog), uAlpha * edgeA);
 		#include <tonemapping_fragment>
 		#include <encodings_fragment>
@@ -224,13 +241,13 @@ export function createLakes(THREE, basins, shared) {
 		uTintMix: { value: 0.05 },
 		uClip: { value: 1 },
 		uAlpha: { value: 0.985 },
-		uDeep: { value: new THREE.Color(0x174a63) },
-		uShallow: { value: new THREE.Color(0x2c7189) },
+		uDeep: { value: new THREE.Color(0x134a66) },
+		uShallow: { value: new THREE.Color(0x276a7d) },
 		uBed: { value: bed.tex },
 		uRows: { value: list.length },
 		uBedScale: { value: bed.scale },
-		uSand: { value: new THREE.Color(0x8f8a6e) },
-		uFoamCol: { value: new THREE.Color(0xe8f2f2) },
+		uSand: { value: new THREE.Color(0xa69b7e) },
+		uFoamCol: { value: new THREE.Color(0xf0f7f8) },
 	});
 	const mesh = new THREE.InstancedMesh(geom, mat, list.length);
 	mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(list.length * 3), 3);

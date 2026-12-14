@@ -85,17 +85,22 @@
 	color: #eef3f9;
 }
 #stage[data-sky="night"] .detail-card .detail-listen[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-#stage[data-sky="night"] .stage-dock .stage-btn:not([aria-pressed="true"]),
-#stage[data-sky="night"] .stage-dock .mode-switch {
+#stage[data-sky="night"] .map-dock .stage-btn:not([aria-pressed="true"]),
+#stage[data-sky="night"] .map-dock .mode-switch {
 	background: rgb(14 22 34 / 80%);
 	border-color: rgb(255 255 255 / 18%);
 	color: #e8eef5;
 }
-#stage[data-sky="night"] .stage-dock .mode-switch button:not([aria-pressed="true"]) { color: #c7d4e3; }
-#stage[data-sky="night"] .stage-dock .zoom-list {
+#stage[data-sky="night"] .map-dock .mode-switch button:not([aria-pressed="true"]) { color: #c7d4e3; }
+#stage[data-sky="night"] .map-dock .zoom-list {
 	background: rgb(14 22 34 / 92%);
 	border-color: rgb(255 255 255 / 18%);
 	color: #e8eef5;
+}
+#stage[data-sky="night"] .stage-hint {
+	background: rgb(14 22 34 / 78%);
+	border-color: rgb(255 255 255 / 16%);
+	color: #d7e2ef;
 }
 
 .select-chip { padding: 0 8px 0 10px; }

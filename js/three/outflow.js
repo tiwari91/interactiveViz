@@ -77,8 +77,8 @@ const RIBBON_FRAG = `
 		vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
 		return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 	}
-	// Ripples stretched along the flow and carried downstream.
-	float ripple(vec2 p) { return noise(p) * 0.5 + noise(p * 2.3 + 4.1) * 0.3 + noise(p * 5.1 - 2.7) * 0.2; }
+	// Multi-scale flowing ripples + subtle cross-chop so currents read as organic water, not stripes.
+	float ripple(vec2 p) { return noise(p) * 0.5 + noise(p * 2.1 + vec2(3.7, -1.9)) * 0.32 + noise(p * 4.7 + vec2(-2.3, 5.1)) * 0.18; }
 	void main() {
 		// Past the foot of a chute its run-out to the river shows as a dry stony channel when
 		// nothing is spilling, so the chute visibly leads into the river.
@@ -87,65 +87,86 @@ const RIBBON_FRAG = `
 		// Main stems hand over to the overview line far out (and skip the shading there).
 		float mainFade = vKind > 2.5 ? 1.0 - smoothstep(380.0, 560.0, length(cameraPosition - vWorld)) : 1.0;
 		if (mainFade <= 0.0) discard;
-		// An inflow runs on down the exposed lake bed and disappears under the current water.
-		if (vKind > 0.5 && vKind < 1.5 && vYl < vLevel - 0.02) discard;
+		// An inflow runs on down the exposed lake bed and blends smoothly under the current water.
+		float lakeBlend = 1.0;
+		if (vKind > 0.5 && vKind < 1.5) {
+			if (vYl < vLevel - 0.05) discard;
+			lakeBlend = smoothstep(-0.05, 0.05, vYl - vLevel);
+		}
 		float chute = step(1.5, vKind) * step(vKind, 2.5);
-		float speed = mix(0.9 + 2.6 * vRel, 7.0, chute);
+		float speed = mix(0.85 + 2.4 * vRel, 6.8, chute);
 		float side = abs(vSide);
-		// Ground slope under the ribbon (from screen-space derivatives): white water only where
-		// the river runs steeply, not as a stroke along its edges.
+		// Ground slope under the ribbon (from screen-space derivatives): white water where
+		// the river runs steeply over riffles and drops.
 		vec3 gN = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
 		float steep = 1.0 - abs(gN.y);
-		// The water's edge wanders a little; outside it, wet dark gravel and rock blend into the ground.
-		float wob = noise(vec2(vAlong * 0.9, vSide > 0.0 ? 1.7 : 5.3)) - 0.5;
-		float waterEdge = mix(0.74, 0.98, chute) + wob * 0.14 * (1.0 - chute);
-		float wet = 1.0 - smoothstep(waterEdge - 0.08, waterEdge + 0.02, side);
+		// Organic meandering shoreline: two frequencies of bank wobble plus occasional gravel bars.
+		float bankSeed = vSide > 0.0 ? 1.7 : 5.3;
+		float wob = (noise(vec2(vAlong * 0.45, bankSeed)) - 0.5) * 0.65
+			+ (noise(vec2(vAlong * 1.45, bankSeed + 3.1)) - 0.5) * 0.35;
+		float waterEdge = mix(0.66, 0.96, chute) + wob * 0.18 * (1.0 - chute);
+		float wet = 1.0 - smoothstep(waterEdge - 0.07, waterEdge + 0.04, side);
 		wet = mix(wet, 1.0, vFar);
-		// Flowing ripples: two octaves scrolled downstream at different speeds, stretched along the flow.
-		vec2 q = vec2(vAlong * 1.1 - uTime * speed, vSide * 3.2);
-		float h0 = ripple(q);
-		float hx = ripple(q + vec2(0.07, 0.0));
-		float hy = ripple(q + vec2(0.0, 0.07));
-		float rough = 1.8 + 3.0 * vRel + 6.0 * steep;
-		vec3 n = normalize(vec3((h0 - hx) * rough, 1.0, (h0 - hy) * rough * 0.5));
+		// Flowing ripples: two angled octaves carried downstream at slightly different speeds.
+		vec2 q1 = vec2(vAlong * 1.55 - uTime * speed, vSide * 2.1 + sin(vAlong * 0.6) * 0.25);
+		vec2 q2 = vec2(vAlong * 2.6 - uTime * speed * 1.35 + vSide * 0.9, vSide * 2.9 - vAlong * 0.55);
+		float h0 = ripple(q1) * 0.62 + ripple(q2) * 0.38;
+		float hx = ripple(q1 + vec2(0.08, 0.0)) * 0.62 + ripple(q2 + vec2(0.08, 0.0)) * 0.38;
+		float hy = ripple(q1 + vec2(0.0, 0.08)) * 0.62 + ripple(q2 + vec2(0.0, 0.08)) * 0.38;
+		float rough = 2.0 + 2.8 * vRel + 5.5 * steep;
+		vec3 n = normalize(vec3((h0 - hx) * rough, 1.0, (h0 - hy) * rough * 0.85));
 		vec3 V = normalize(cameraPosition - vWorld);
 		float ndv = max(dot(n, V), 0.0);
-		float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+		float fres = 0.04 + 0.96 * pow(1.0 - ndv, 4.5);
 		vec3 R = reflect(-V, n);
-		// Reflection of the sky the scene is lit by: bright by day, near black at night.
-		vec3 sky = mix(uSkyHorizon, uSkyTop, clamp(R.y * 1.4, 0.0, 1.0));
-		// Water colour from depth: brown-green over the shallow gravel at the edges, dark teal mid-channel.
-		float depth = clamp(1.0 - side / max(0.2, waterEdge), 0.0, 1.0);
-		vec3 shallowC = vec3(0.075, 0.08, 0.05);
-		vec3 deepC = vec3(0.012, 0.05, 0.055);
-		vec3 body = mix(shallowC, deepC, smoothstep(0.05, 0.8, depth)) * (1.0 - 0.75 * uNight);
-		vec3 col = mix(body, sky, fres);
-		col += uSunColor * pow(max(dot(R, uSunDir), 0.0), 220.0) * (1.4 - 0.6 * uNight);
-		// White water: churn just below the outlet, rapids where the bed is steep, aeration on a chute.
-		float churn = vKind < 0.5 ? exp(-vAlong / (0.8 + 2.0 * vRel)) : 0.0;
-		float streak = noise(vec2(vAlong * 0.8 - uTime * speed * 0.7, vSide * 7.0));
-		float rapids = smoothstep(0.18, 0.45, steep) * (0.4 + 0.6 * vRel);
-		float foam = smoothstep(0.75, 0.98, h0 * 0.4 + streak * 0.6) * (rapids + churn * 0.8);
-		foam += churn * 0.35 * smoothstep(0.3, 0.7, streak);
-		// Chute: a thin fast sheet over the concrete, white and aerated in streaks down the steep part.
-		float sheet = smoothstep(0.25, 0.8, noise(vec2(vSide * 9.0, vAlong * 0.6 - uTime * 6.0)) * 0.6 + streak * 0.4);
+		// Reflection of the sky the scene is lit by: crisp by day, dim at night.
+		vec3 sky = mix(uSkyHorizon, uSkyTop, clamp(R.y * 1.35, 0.0, 1.0));
+		// Translucent river colour from depth: sunlit river-cobble shallows near banks -> rich Sierra blue-teal mid-channel.
+		float depth = clamp(1.0 - side / max(0.22, waterEdge), 0.0, 1.0);
+		float cobble = noise(vWorld.xz * 12.0) * 0.6 + noise(vWorld.xz * 26.0) * 0.4;
+		float caustic = smoothstep(0.42, 0.78, h0) * (1.0 - depth * 0.7);
+		vec3 bedC = mix(uBank * 0.52, uBank * 0.82, cobble) + vec3(0.05, 0.055, 0.04) * caustic;
+		vec3 shallowC = mix(bedC, vec3(0.09, 0.22, 0.23), 0.52);
+		vec3 deepC = vec3(0.032, 0.115, 0.145);
+		vec3 body = mix(shallowC, deepC, smoothstep(0.06, 0.78, depth)) * (1.0 - 0.76 * uNight);
+		vec3 col = mix(body, sky, fres * mix(0.68, 0.9, uNight));
+		// Sunlit water sparkles dancing on the moving ripples.
+		float specTight = pow(max(dot(R, uSunDir), 0.0), 180.0);
+		float specBroad = pow(max(dot(R, uSunDir), 0.0), 28.0);
+		col += uSunColor * (specTight * 1.55 + specBroad * 0.16) * (1.0 - 0.7 * uNight);
+		// White water: turbulent boil right below the outlet, broken rapids over steep riffles, aeration on chutes.
+		float churn = vKind < 0.5 ? exp(-vAlong / (0.9 + 2.2 * vRel)) : 0.0;
+		float foamN = noise(vec2(vAlong * 1.7 - uTime * speed * 0.85, vSide * 4.2)) * 0.55
+			+ noise(vec2(vAlong * 4.1 - uTime * speed * 1.3, vSide * 8.5)) * 0.45;
+		float rapids = smoothstep(0.14, 0.42, steep) * (0.45 + 0.55 * vRel);
+		float bankLap = smoothstep(waterEdge - 0.12, waterEdge - 0.01, side) * (1.0 - smoothstep(waterEdge - 0.01, waterEdge + 0.03, side)) * (0.18 + 0.25 * vRel);
+		float foam = smoothstep(0.56, 0.86, h0 * 0.35 + foamN * 0.65) * (rapids * 1.1 + churn * 0.95);
+		foam += churn * 0.42 * smoothstep(0.28, 0.72, foamN);
+		foam += bankLap * smoothstep(0.42, 0.78, foamN) * (1.0 - chute);
+		// Chute: fast aerated sheet streaking down the concrete.
+		float sheet = smoothstep(0.25, 0.8, noise(vec2(vSide * 8.0, vAlong * 0.65 - uTime * 6.0)) * 0.6 + foamN * 0.4);
 		foam = mix(foam, (0.35 + 0.65 * sheet) * (0.5 + 0.5 * smoothstep(0.1, 0.35, steep)), chute);
 		vec3 foamC = uFoam * mix(1.0, 0.18, uNight);
-		col = mix(col, foamC, clamp(foam, 0.0, 1.0) * 0.85);
-		// Wet bank: dark gravel and rock right at the water, drying and fading into the ground.
-		float grit = noise(vec2(vAlong * 6.0, vSide * 9.0));
-		float dryness = smoothstep(waterEdge, 1.0, side);
-		vec3 bank = mix(uBank * 0.38, uBank * 0.75, dryness) * (0.65 + 0.6 * grit) * (1.0 - 0.7 * uNight);
+		col = mix(col, foamC, clamp(foam, 0.0, 1.0) * 0.88);
+		// Riparian gravel/cobble margin: dark wet stones right beside the water, drying smoothly into the canyon floor.
+		float grit = noise(vWorld.xz * 15.0) * 0.6 + noise(vWorld.xz * 5.0) * 0.4;
+		float dryness = smoothstep(waterEdge, 0.96, side);
+		vec3 wetRock = uBank * 0.42 * (0.72 + 0.48 * grit);
+		vec3 dryGravel = uBank * 0.86 * (0.78 + 0.38 * grit);
+		vec3 bank = mix(wetRock, dryGravel, dryness) * (1.0 - 0.7 * uNight);
 		col = mix(bank, col, wet);
 		// Dry run-out: stony bed, darker down the middle, wetting as the spill starts.
-		vec3 bed = uBank * mix(0.3, 0.55, smoothstep(0.2, 0.9, side)) * (0.7 + 0.5 * grit) * (1.0 - 0.7 * uNight);
+		vec3 bed = uBank * mix(0.36, 0.62, smoothstep(0.2, 0.9, side)) * (0.72 + 0.46 * grit) * (1.0 - 0.7 * uNight);
 		col = mix(col, bed, runOut * (1.0 - smoothstep(0.02, 0.2, vRel)));
-		// From afar: a clean blue line so the river network reads on the state view (dimmer at night).
+		// From afar: a clean natural river blue so the network reads clearly on the state view (dimmer at night).
 		col = mix(col, uWater * mix(1.6, 0.9, uNight) + vec3(0.03, 0.07, 0.11), vFar * 0.75);
-		float edge = 1.0 - smoothstep(0.55, 1.0, side) * (1.0 - wet * 0.3);
+		// Soft, irregular feathering on the outer bank so the strip melts invisibly into the terrain.
+		float outerWob = (noise(vec2(vAlong * 1.1, bankSeed + 9.2)) - 0.5) * 0.14 * (1.0 - chute);
+		float edge = 1.0 - smoothstep(waterEdge + 0.04, 0.98 + outerWob, side);
+		edge = mix(edge, 1.0 - smoothstep(0.75, 1.0, side), vFar);
 		float ends = vKind < 0.5 ? smoothstep(0.0, 12.0, vEnd) : vKind < 1.5 ? smoothstep(0.0, 5.0, vAlong) : vKind > 2.5 ? smoothstep(0.0, 1.0, vAlong) : 1.0;
 		float chuteA = max(clamp(vRel * 1.5, 0.0, 1.0), runOut * 0.9 * smoothstep(0.0, 0.4, vRun));
-		float a = edge * ends * mainFade * mix(1.0, chuteA, chute) * mix(0.8, 0.98, wet);
+		float a = edge * ends * mainFade * lakeBlend * mix(1.0, chuteA, chute) * mix(0.78, 0.98, wet);
 		float fog = smoothstep(uFogNear, uFogFar, length(cameraPosition - vWorld));
 		gl_FragColor = vec4(mix(col, uFogColor, fog), a);
 		#include <tonemapping_fragment>
@@ -208,8 +229,8 @@ const LIGHT_FRAG = `
 		#include <encodings_fragment>
 	}`;
 
-// Strips are drawn this much wider than the water to hold a gravel bank on each side.
-const BANK = 1.12;
+// Strips are drawn this much wider than the water to hold a feathered wet-cobble & gravel bank on each side.
+const BANK = 1.24;
 
 export function createOutflow(THREE, basins, dams, world, shared, quality) {
 	const list = basins.basins;

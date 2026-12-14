@@ -491,6 +491,19 @@ main > .intro, main > .about, main > .exhibitions, main > .research { max-width:
 
 /* ---- Header controls: one height, one shape ---- */
 .header-actions { gap: 6px; }
+
+/* Readable translucent pill for the 3D/2D control hint so it stays legible over dark terrain. */
+.stage-hint {
+	padding: 4px 10px;
+	border-radius: var(--radius);
+	border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+	background: color-mix(in srgb, var(--surface) 84%, transparent);
+	backdrop-filter: blur(8px);
+	-webkit-backdrop-filter: blur(8px);
+	color: var(--ink-2);
+	max-width: calc(100% - 430px);
+}
+body[data-mode="3d"] .stage-hint { left: 12px; }
 .header-actions .sound-toggle, .header-actions .theme-toggle { width: 36px; height: 36px; }
 .header-actions .sound-opts { height: 36px; }
 .sound-toggle:focus-visible, .sound-opts:focus-visible, .theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

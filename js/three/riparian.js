@@ -68,14 +68,21 @@ function jitter(geom, amount, seed) {
 
 function conifer(THREE) {
 	const parts = [];
-	const trunk = new THREE.CylinderGeometry(0.05, 0.08, 0.5, 5);
-	trunk.translate(0, 0.25, 0);
-	parts.push({ geom: trunk, color: 0x4a3524, shade: 0.3 });
-	// Three tiers, each a slightly drooping cone, narrowing to a spire.
-	[ [ 0.42, 0.75, 0.3 ], [ 0.33, 0.62, 0.66 ], [ 0.22, 0.55, 0.98 ] ].forEach(([ r, h, y ], k) => {
-		const g = jitter(new THREE.ConeGeometry(r, h, 7, 1), 0.25, k * 13);
-		g.translate(0, y + h / 2, 0);
-		parts.push({ geom: g, color: 0x2f4a33, shade: 0.55 });
+	const trunk = new THREE.CylinderGeometry(0.045, 0.085, 0.56, 6);
+	trunk.translate(0, 0.28, 0);
+	parts.push({ geom: trunk, color: 0x4b3523, shade: 0.35 });
+	// Five staggered, slightly asymmetric bough tiers for an organic Sierra pine/fir silhouette.
+	[
+		[ 0.44, 0.52, 0.26, 0.015, -0.01, 0x264129 ],
+		[ 0.38, 0.48, 0.50, -0.012, 0.014, 0x2a462d ],
+		[ 0.31, 0.45, 0.74, 0.01, 0.012, 0x2f4d32 ],
+		[ 0.23, 0.42, 0.96, -0.008, -0.01, 0x355537 ],
+		[ 0.14, 0.38, 1.16, 0.0, 0.0, 0x3c5e3d ],
+	].forEach(([ r, h, y, ox, oz, col ], k) => {
+		const g = jitter(new THREE.ConeGeometry(r, h, 9, 1), 0.3, k * 17 + 3);
+		g.rotateY(k * 0.65);
+		g.translate(ox, y + h / 2, oz);
+		parts.push({ geom: g, color: col, shade: 0.58 });
 	});
 	return merge(THREE, parts);
 }
@@ -194,7 +201,9 @@ export function createRiparian(THREE, outflow, router, basins, world, quality) {
 		c.setRGB(c.r / b.r, c.g / b.g, c.b / b.b).multiplyScalar(jit);
 		return c;
 	};
-	const rock = new THREE.DodecahedronGeometry(0.28, 0);
+	const rock = jitter(new THREE.DodecahedronGeometry(0.28, 0), 0.36, 71);
+	rock.scale(1.18, 0.68, 0.96);
+	rock.computeVertexNormals();
 	const rocks = new THREE.InstancedMesh(rock, rockMat, maxRocks);
 	// Soft contact shadow under every tree (also on Low quality, where there is no shadow map).
 	const blobTex = (() => {

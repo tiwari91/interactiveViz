@@ -226,15 +226,21 @@ vec4 gD1;`)
 			ground = mix(ground, mix(ground, field, 0.65), valley * patchNear);
 		}
 		// Creases and steep faces sit in shade; rounded tops catch light.
-		ground *= 1.0 - 0.22 * smoothstep(0.12, 0.42, slope) * (1.0 - gRock * 0.5);
-		// Rock: greyer, cracked, with lighter weathered faces.
-		vec3 rockC = mix(vec3(lum) * vec3(1.02, 0.98, 0.93), c, 0.45) * mix(0.78, 1.16, gD1.r);
-		rockC *= 1.0 - gD1.b * 0.45;
-		ground = mix(ground, rockC, gRock * 0.75);
+		ground *= 1.0 - 0.2 * smoothstep(0.12, 0.42, slope) * (1.0 - gRock * 0.5);
+		// Exposed lake bed: subtle horizontal mineral waterline bands ("bathtub ring" strata).
+		if (vBare > 0.05) {
+			float strata = sin(vLY * 22.0 + d2.g * 3.5) * 0.5 + 0.5;
+			float silt = mix(0.92, 1.06, strata) * mix(0.94, 1.05, gD1.r);
+			ground = mix(ground, ground * silt, smoothstep(0.05, 0.4, vBare) * 0.75);
+		}
+		// Rock: natural weathered granite/bedrock with restrained fissure contrast.
+		vec3 rockC = mix(vec3(lum) * vec3(1.03, 0.99, 0.93), c, 0.52) * mix(0.84, 1.12, gD1.r);
+		rockC *= 1.0 - gD1.b * 0.25;
+		ground = mix(ground, rockC, gRock * 0.68);
 		// Rocky outcrops breaking through on ridges and knolls.
-		float outcrop = smoothstep(0.62, 0.78, texture2D(uDetail, vWPos.xz * 0.045 + 0.51).b + d2.g * 0.15) * smoothstep(0.06, 0.2, slope);
-		ground = mix(ground, rockC * (1.0 - gD1.b * 0.3), outcrop * 0.85);
-		gRock = max(gRock, outcrop);
+		float outcrop = smoothstep(0.66, 0.82, texture2D(uDetail, vWPos.xz * 0.045 + 0.51).b + d2.g * 0.14) * smoothstep(0.08, 0.24, slope);
+		ground = mix(ground, rockC * (1.0 - gD1.b * 0.2), outcrop * 0.65);
+		gRock = max(gRock, outcrop * 0.8);
 		// Street-level views (a few hundred metres up, near a lake): a finer grain at about 30 m a
 		// tile, so the ground under the shore props is not a blurred wash.
 		float fine = 1.0 - smoothstep(0.8, 4.0, dist);

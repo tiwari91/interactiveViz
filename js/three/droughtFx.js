@@ -476,7 +476,8 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 					const box = { left: x + dx, right: x + dx + tw, top: y + dy, bottom: y + dy + th };
 					return [ ...names, ...taken ].filter((n) => box.left < n.right && n.left < box.right && box.top < n.bottom && n.top < box.bottom);
 				};
-				const hits = (sp) => over(sp).length;
+				const oob = ([ dx, dy ]) => (x + dx < 6 || x + dx + tw > cw - 6 || y + dy < 44 || y + dy + th > ch - 56) ? 10 : 0;
+				const hits = (sp) => over(sp).length + oob(sp);
 				let best = spots[0];
 				let bh = hits(best);
 				for (const sp of spots.slice(1)) {
@@ -487,11 +488,13 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 						bh = h2;
 					}
 				}
-				t.style.left = `${best[0].toFixed(1)}px`;
-				t.style.top = `${best[1].toFixed(1)}px`;
+				const clampedDx = Math.max(6 - x, Math.min(cw - tw - 6 - x, best[0]));
+				const clampedDy = Math.max(44 - y, Math.min(ch - th - 56 - y, best[1]));
+				t.style.left = `${clampedDx.toFixed(1)}px`;
+				t.style.top = `${clampedDy.toFixed(1)}px`;
 				// A lake name it still cannot clear steps back while the label shows, as under the record-low label.
-				for (const n of over(best)) if (n.el) dimNow.add(n.el);
-				taken.push({ left: x + best[0], right: x + best[0] + tw, top: y + best[1], bottom: y + best[1] + th });
+				for (const n of over([ clampedDx, clampedDy ])) if (n.el) dimNow.add(n.el);
+				taken.push({ left: x + clampedDx, right: x + clampedDx + tw, top: y + clampedDy, bottom: y + clampedDy + th });
 			});
 		}
 		for (const el of dimmed) if (!dimNow.has(el)) el.classList.remove("under-path");

@@ -547,7 +547,13 @@ body[data-mode="3d"] .stage-hint { left: 12px; }
 .res-tour { padding: 5px 11px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font: 500 0.78rem var(--font-body); cursor: pointer; }
 /* A phone has no room for the reservoir card beside the tour: the tour text carries that stop. */
 @media (max-width: 700px) { .stage.touring .detail-card { display: none; } }
-@media (max-width: 560px) { .tour-card { left: 8px; right: 8px; bottom: 56px; width: auto; padding: 10px 12px; } .tour-text { font-size: 0.82rem; } }
+@media (max-width: 560px) {
+	.tour-card { left: 8px; right: 8px; bottom: 56px; width: auto; padding: 10px 12px; }
+	.tour-text { font-size: 0.82rem; }
+	.scale-bar { left: 10px; right: auto; bottom: 10px; align-items: flex-start; }
+	.basin-filter { gap: 6px; }
+	.basin-filter button { min-height: 32px; padding: 5px 10px; font-size: 0.76rem; }
+}
 
 /* ---- Watershed filter pills ---- */
 .basin-filter { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }

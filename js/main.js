@@ -14,6 +14,7 @@ import { createAudio } from "./audio/engine.js";
 import { createLayers, createReservoirCard } from "./panels.js";
 import { keyEvents, createCharts } from "./insights.js";
 import { createResearchPanel } from "./research.js";
+import { createYearCharts } from "./yearCharts.js";
 import { initSoundControls } from "./audio/controls.js";
 import { createWood } from "./wood/viewWood.js";
 import { createProjection } from "./projection.js";
@@ -241,6 +242,7 @@ async function start() {
 	const events = keyEvents(data);
 	createTimeline($("#timeline"), data, store, events);
 	const charts = createCharts($("#analysis"), data, store, (id) => views["3d"].riverProfile(id));
+	createYearCharts($("#analysis"), data, store);
 	createResearchPanel($("#research"), data, store, (r) => views[store.get().mode].focusReservoir(r));
 	createLayers($("#layers"), views["3d"], store);
 	createReservoirCard($("#res-card"), data, store);

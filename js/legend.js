@@ -58,8 +58,8 @@ const KEY_2D = `
 
 const KEY_3D = `
 	<span class="legend-item">
-		<svg width="30" height="20" aria-hidden="true"><ellipse cx="15" cy="10" rx="13" ry="8" fill="#ddd0b4" stroke="#b9ab90"/><ellipse cx="17" cy="11" rx="8" ry="4.5" fill="#2f6f86"/></svg>
-		<span>Lake, pale banks<br>= exposed shore</span>
+		<svg width="30" height="20" aria-hidden="true"><ellipse cx="15" cy="10" rx="13" ry="8" fill="#a68a6a" stroke="#8f7558"/><ellipse cx="17" cy="11" rx="8" ry="4.5" fill="#2f6f86"/></svg>
+		<span>Lake, brown banks<br>= exposed shore</span>
 	</span>
 	<span class="legend-item">
 		<svg width="26" height="18" aria-hidden="true"><path d="M2 14 Q13 4 24 14 L24 17 Q13 7 2 17Z" fill="#cfcac0" stroke="#8f8a80"/></svg>

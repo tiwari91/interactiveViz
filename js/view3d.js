@@ -116,9 +116,9 @@ export function createView3D(container, data, store, tooltip, audio) {
 		await step(0.55, "Building terrain…");
 		const terrain = createTerrain(THREE, data, world, basins, ui.quality);
 		terrain.detail.anisotropy = sc.renderer.capabilities.getMaxAnisotropy();
-		const snow = createSnow(THREE, terrain.grid);
 		await step(0.8, "Placing dams and rivers…");
-		const shared = waterUniforms(THREE);
+		const shared = waterUniforms(THREE, ui.quality);
+		const snow = createSnow(THREE, terrain.grid, { sunDir: shared.uSunDir, quality: ui.quality });
 		const lakes = createLakes(THREE, basins, shared);
 		const ocean = createOcean(THREE, shared);
 		const dams = createDams(THREE, data, basins, world, ui.quality);
@@ -269,6 +269,10 @@ export function createView3D(container, data, store, tooltip, audio) {
 			const t = data.totals[i];
 			const haze = storm > 0.1 ? 0 : Math.max(0, Math.min(1, ((t.ofAvg ?? 1) < 0.78 ? (0.78 - t.ofAvg) / 0.35 : 0)));
 			weather.apply(storm, haze, skyPreset, sc.scene, shared);
+			// Cloud shadows on the ground: High quality and daylight only; a few in a dry spell,
+			// more in a wet or stormy month.
+			const wet = mp !== null ? Math.max(0, Math.min(1, (mp - 60) / 120)) : 0.3;
+			terrain.setClouds(ui.quality === "high" && skyPreset !== "night" ? 0.35 + 0.45 * wet + 0.2 * storm - 0.25 * haze : 0);
 		}
 		let preset = usePreset(skyName());
 

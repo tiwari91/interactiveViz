@@ -20,7 +20,9 @@ function palette(THREE) {
 		desert: c(0xc2a882), desertDry: c(0xcab38a),
 		rock: c(0x80786d), rockDark: c(0x5f5951),
 		snow: c(0xf3f4f5),
-		mineral: c(0xd3c8b0), mineralBand: c(0xbcae92), mineralWet: c(0x7d705c),
+		// Exposed reservoir banks: the red-brown clay and weathered rock of Sierra foothill reservoirs
+		// (Shasta, Oroville, Folsom), not pale sand, which read as snow from above.
+		mineral: c(0xa68a6a), mineralBand: c(0x8f7558), mineralWet: c(0x5f5040),
 		cliff: c(0x7e7466),
 		neighbour: c(0x948e83),
 	};
@@ -148,6 +150,7 @@ function material(THREE, uniforms) {
 		shader.uniforms.uFrontMix = uniforms.uFrontMix;
 		shader.uniforms.uFrontOn = uniforms.uFrontOn;
 		shader.uniforms.uFTime = uniforms.uFTime;
+		shader.uniforms.uCloud = uniforms.uCloud;
 		shader.vertexShader = shader.vertexShader
 			.replace("#include <common>", "#include <common>\nattribute vec3 colorDry;\nattribute float bare;\nuniform float uDry;\nvarying vec3 vWPos;\nvarying vec3 vWN;\nvarying float vBare;\nvarying float vLY;")
 			.replace("#include <color_vertex>", "#include <color_vertex>\n\tvColor.rgb = mix(color.rgb, colorDry, uDry);\n\tvBare = bare;")
@@ -169,6 +172,7 @@ uniform sampler2D uFrontB;
 uniform float uFrontMix;
 uniform float uFrontOn;
 uniform float uFTime;
+uniform float uCloud;
 vec2 gFront;
 float gNear;
 float gRock;
@@ -231,7 +235,13 @@ vec4 gD1;`)
 		if (vBare > 0.05) {
 			float strata = sin(vLY * 22.0 + d2.g * 3.5) * 0.5 + 0.5;
 			float silt = mix(0.92, 1.06, strata) * mix(0.94, 1.05, gD1.r);
-			ground = mix(ground, ground * silt, smoothstep(0.05, 0.4, vBare) * 0.75);
+			// Runoff gullies cut down the bare slope: thin dark rills, stretched downhill
+			// (along the slope's fall line, from the normal's horizontal part).
+			vec2 fall = normalize(vWN.xz + vec2(1e-4));
+			vec2 q = vec2(dot(vWPos.xz, vec2(-fall.y, fall.x)) * 2.6, dot(vWPos.xz, fall) * 0.35);
+			float rill = smoothstep(0.62, 0.9, texture2D(uDetail, q * 0.12 + 0.19).b) * smoothstep(0.08, 0.3, slope);
+			silt *= 1.0 - 0.28 * rill;
+			ground = mix(ground, ground * silt, smoothstep(0.05, 0.4, vBare) * 0.85);
 		}
 		// Rock: natural weathered granite/bedrock with restrained fissure contrast.
 		vec3 rockC = mix(vec3(lum) * vec3(1.03, 0.99, 0.93), c, 0.52) * mix(0.84, 1.12, gD1.r);
@@ -249,6 +259,13 @@ vec4 gD1;`)
 			ground *= mix(1.0, mix(0.84, 1.12, d0.r) * mix(0.92, 1.05, d0.g), fine);
 		}
 		diffuseColor.rgb = mix(c, ground, gNear);
+		// Drifting cloud shadows (High quality, day): soft patches about 10 km across moving with
+		// the wind, more of them in a stormy month. Gone at the state view, where they would only mottle.
+		if (uCloud > 0.0) {
+			vec2 cuv = vWPos.xz * 0.03 + vec2(uFTime * 0.006, uFTime * 0.0025);
+			float cs = smoothstep(0.5, 0.72, texture2D(uDetail, cuv).g * 0.75 + texture2D(uDetail, cuv * 2.3 + 0.4).r * 0.25);
+			diffuseColor.rgb *= 1.0 - uCloud * 0.3 * cs * (1.0 - smoothstep(320.0, 900.0, dist));
+		}
 	}
 	// Drought front (view3d drought fields): a sand wash round reservoirs far below their average,
 	// a teal wash round refilling ones; the leading edge glows and shimmers (emissive below).
@@ -397,7 +414,7 @@ export function createTerrain(THREE, data, world, basins, quality) {
 
 	const detail = detailTexture(THREE);
 	const uniforms = { uDry: { value: 0.4 }, uDetail: { value: detail }, uNight: { value: 0 }, uGold: { value: 0.5 },
-		uFrontA: { value: null }, uFrontB: { value: null }, uFrontMix: { value: 1 }, uFrontOn: { value: 0 }, uFTime: { value: 0 } };
+		uFrontA: { value: null }, uFrontB: { value: null }, uFrontMix: { value: 1 }, uFrontOn: { value: 0 }, uFTime: { value: 0 }, uCloud: { value: 0 } };
 	const mat = material(THREE, uniforms);
 	const mesh = new THREE.Mesh(geom, mat);
 	mesh.receiveShadow = true;
@@ -457,6 +474,10 @@ export function createTerrain(THREE, data, world, basins, quality) {
 		},
 		setNight(v) {
 			uniforms.uNight.value = v;
+		},
+		// Cloud-shadow amount, 0 (none) to 1 (stormy).
+		setClouds(v) {
+			uniforms.uCloud.value = v;
 		},
 		setDryness(v) {
 			uniforms.uDry.value = v;
@@ -532,7 +553,7 @@ function buildPatches(THREE, P, world, basins, quality, grids = []) {
 					const y = ys[idx];
 					const own = basins.byId.get(s.basinId) ?? bs;
 					if (zone === "bowl") {
-						// Bathtub ring: pale mineral banks with faint level lines; darker silt lower down.
+						// Bathtub ring: clay banks with faint level lines; darker silt lower down.
 						const depth = (own.P - y) / own.D;
 						const band = Math.abs(Math.sin(y * 9.0)) > 0.86 ? 1 : 0;
 						a.copy(P.mineral).lerp(P.mineralBand, band * 0.6).lerp(P.mineralWet, smoothstep(0.45, 1, depth) * 0.7);

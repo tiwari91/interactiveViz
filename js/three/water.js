@@ -64,6 +64,7 @@ const FRAG = `
 	uniform sampler2D uBed;
 	uniform float uRows;
 	uniform float uBedScale;
+	uniform float uHigh;
 	varying vec2 vArch;
 	uniform vec3 uSand;
 	uniform vec3 uFoamCol;
@@ -129,6 +130,21 @@ const FRAG = `
 		float fres = 0.035 + 0.965 * pow(1.0 - ndv, 4.8);
 		vec3 R = reflect(-V, n);
 		vec3 sky = mix(uSkyHorizon, uSkyTop, clamp(R.y * 1.4, 0.0, 1.0));
+		// Drifting clouds in the reflection (High quality): the sky dome is a plain gradient, so
+		// without them calm water looks painted.
+		if (uHigh > 0.5) {
+			vec2 cp = R.xz / max(R.y, 0.12) * 0.9 + vec2(uTime * 0.012, uTime * 0.005);
+			float cl = wnoise(cp) * 0.62 + wnoise(cp * 2.7 + 3.1) * 0.38;
+			sky = mix(sky, mix(vec3(0.97, 0.98, 1.0), uSkyHorizon, 0.25), smoothstep(0.52, 0.86, cl) * 0.55 * (1.0 - uLift));
+		}
+		// Near the shore the water mirrors the hills around it, not the sky: a darker, greener band
+		// that fades out toward open water (the shallows, from the bed map, stand in for "near shore").
+		if (vRow >= 0.0) {
+			// Close views only: from far away a small lake is all "near shore" and would turn dark.
+			float nearShore = (1.0 - smoothstep(0.06, 0.55, depth)) * (1.0 - smoothstep(60.0, 220.0, gDist));
+			vec3 hills = mix(vec3(0.17, 0.19, 0.12), vec3(0.3, 0.25, 0.17), 0.5 + 0.5 * wnoise(vWorld.xz * 0.6));
+			sky = mix(sky, hills * (1.0 - 0.75 * uLift), nearShore * 0.6);
+		}
 		// Shallows show warm sandy/mineral bed through clear natural teal water; deep water is rich Sierra blue-teal.
 		float deepness = vRow >= 0.0 ? smoothstep(0.04, 0.95, depth) : 0.6;
 		vec3 shallowCol = mix(uShallow * 1.05, uSand * (1.0 - 0.75 * uLift), 0.34 * (1.0 - smoothstep(0.0, 0.45, depth)));
@@ -167,9 +183,10 @@ const FRAG = `
 		#include <encodings_fragment>
 	}`;
 
-export function waterUniforms(THREE) {
+export function waterUniforms(THREE, quality = "high") {
 	return {
 		uTime: { value: 0 },
+		uHigh: { value: quality === "high" ? 1 : 0 },
 		uSunDir: { value: new THREE.Vector3(0.3, 0.8, 0.4).normalize() },
 		uSunColor: { value: new THREE.Color(0xfff2d8) },
 		uSkyTop: { value: new THREE.Color(0x5b8fd0) },

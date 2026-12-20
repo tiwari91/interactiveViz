@@ -1,5 +1,5 @@
 // Entry point: loads data, wires the store to the 2D/3D views, timeline, legend and summary.
-import { loadData } from "./data.js";
+import { loadData, monthsBehind } from "./data.js";
 import { createStore } from "./state.js";
 import { createTooltip } from "./tooltip.js";
 import { createZoomMenu } from "./zoomMenu.js";
@@ -88,6 +88,30 @@ function fillCounts(data) {
 	if (desc) desc.content = `Interactive 2D and 3D visualization of storage in ${values.reporting} California reservoirs, ${values["first-year"]} to ${values["last-year"]}.`;
 }
 
+// "Data through Nov 2026 · updated 12 Dec 2026" in the top bar and the footer, from the data
+// files (data/data_status.json). A late refresh or an extra file that did not load is said too.
+function showDataLine(data) {
+	const st = data.status;
+	const through = d3.timeFormat("%b %Y")(d3.timeParse("%Y-%m")(st.through));
+	const upd = st.updated ? d3.timeFormat("%-d %b %Y")(d3.timeParse("%Y-%m-%d")(st.updated)) : null;
+	const behind = monthsBehind(st.through);
+	const names = { "snowpack_monthly.json": "snowpack", "precip_monthly.json": "precipitation", "data_status.json": "update date" };
+	const missing = st.missing.filter((f) => f !== "data_status.json" || !st.updated).map((f) => names[f] || f);
+	const text = `Data through ${through}${upd ? ` · updated ${upd}` : ""}`;
+	const title = `Latest complete month from CDEC: ${through}.${upd ? ` The data files last changed on ${upd}.` : ""} The data is refreshed on the 12th of each month.${behind > 0 ? ` The refresh is ${behind} month${behind > 1 ? "s" : ""} late.` : ""}${missing.length ? ` Not loaded: ${missing.join(", ")}.` : ""}`;
+	document.querySelectorAll(".data-line").forEach((el) => {
+		el.textContent = text;
+		el.title = title;
+		el.classList.toggle("is-late", behind > 0 || missing.length > 0);
+		if (behind > 0 || missing.length) {
+			const note = document.createElement("span");
+			note.className = "data-line-warn";
+			note.textContent = missing.length ? ` · ${missing.join(", ")} not loaded` : " · refresh late";
+			el.appendChild(note);
+		}
+	});
+}
+
 // On phones the intro is clamped so the map shows in the first screen; the button expands it.
 function setupLede() {
 	const btn = document.querySelector(".lede-toggle");
@@ -124,8 +148,23 @@ async function start() {
 	try {
 		data = await loadData();
 	} catch (err) {
-		loading.querySelector(".loading-text").textContent = "Could not load the data files. Serve this folder over HTTP (see README).";
-		throw err;
+		// Name the files that failed and offer a retry; opened from disk (file://) nothing can load.
+		const text = loading.querySelector(".loading-text");
+		const files = err.files?.length ? err.files.join(", ") : "the data files";
+		text.textContent = location.protocol === "file:"
+			? "The data files cannot load from a file on disk. Serve this folder over HTTP (see README)."
+			: `Could not load ${files}. Check the connection and try again.`;
+		loading.classList.add("failed");
+		if (!loading.querySelector(".loading-retry")) {
+			const b = document.createElement("button");
+			b.type = "button";
+			b.className = "loading-retry";
+			b.textContent = "Try again";
+			b.addEventListener("click", () => location.reload());
+			text.after(b);
+		}
+		console.warn(err);
+		return;
 	}
 
 	const params = new URLSearchParams(location.search);
@@ -159,6 +198,7 @@ async function start() {
 
 	const tooltip = createTooltip($("#tooltip"), stage, data);
 	fillCounts(data);
+	showDataLine(data);
 	const audio = createAudio();
 	const views = {
 		"2d": createMap2D($("#view-2d"), data, store, tooltip, audio),

@@ -654,3 +654,9 @@ body[data-mode="3d"] .stage-hint { left: 12px; }
 @media (max-width: 640px) {
 	.whatif-sliders, .whatif-out { grid-template-columns: 1fr; }
 }
+
+/* Data age line: "Data through Nov 2026 · updated 12 Dec 2026" (top bar and footer). */
+.top-meta .data-line { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--line); color: var(--ink-3); font-size: 0.78rem; }
+.top-meta .data-line:empty { display: none; }
+.data-line.is-late .data-line-warn { color: var(--warm); font-weight: 600; }
+@media (max-width: 1180px) { .top-meta .data-line { display: none; } }

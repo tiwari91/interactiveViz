@@ -25,6 +25,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from data_status import keep_generated  # same folder; keeps "generated" when nothing changed
+
 ROOT = Path(__file__).resolve().parent.parent
 URL = ("https://cdec.water.ca.gov/dynamicapp/req/CSVDataServlet"
        "?Stations={sid}&SensorNums=2&dur_code=M&Start=1990-10-01&End={end}")
@@ -141,6 +143,7 @@ def main():
         "wytd_pct": water_year_to_date(months, sierra_in, sierra_norm),
     }
     path = ROOT / "data/precip_monthly.json"
+    keep_generated(path, out)
     path.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     n = sum(v is not None for v in out["indexes"]["north"]["inches"])
     print(f"wrote {path.relative_to(ROOT)}: {len(months)} months, {n} with an 8SI value; "

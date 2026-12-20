@@ -450,3 +450,8 @@
 .drought-2d .dpath-stop2 circle { fill: #d99a3a; stroke: #1d3a5c; stroke-width: 1.5; }
 .drought-2d .dpath-stop2 text { font: 500 10px var(--font-mono); fill: #1d3a5c; paint-order: stroke; stroke: #f4f7fa; stroke-width: 3px; }
 @media (prefers-reduced-motion: reduce) { .drought-2d .front-dry, .drought-2d .front-wet { animation: none; } .drought-2d .dpath-line { transition: none; } }
+
+/* Data failed to load: the message and a retry button stay over the stage. */
+.loading.failed .loading-bar, .loading.failed img { display: none; }
+.loading.failed .loading-text { max-width: 32ch; text-align: center; color: var(--ink); }
+.loading-retry { padding: 7px 14px; border: 1px solid var(--accent); border-radius: var(--radius, 3px); background: var(--accent); color: var(--accent-ink); font: 500 0.85rem var(--font-body); cursor: pointer; }

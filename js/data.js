@@ -44,18 +44,46 @@ export function fillGaps(series) {
 	return filled;
 }
 
+// One data file, tried twice (a dropped connection on a slow link should not stop the page).
+// A failure names the file, so the page can say which one is missing.
+async function getFile(base, name, kind) {
+	const url = `${base}${name}`;
+	let last;
+	for (let attempt = 0; attempt < 2; attempt++) {
+		try {
+			return kind === "json" ? await d3.json(url) : await d3.csv(url);
+		} catch (err) {
+			last = err;
+			if (attempt === 0) await new Promise((r) => setTimeout(r, 700));
+		}
+	}
+	const e = new Error(`Could not load ${name}: ${last?.message || last}`);
+	e.file = name;
+	throw e;
+}
+
+export class DataLoadError extends Error {
+	constructor(files) {
+		super(`Could not load ${files.join(", ")}`);
+		this.files = files;
+	}
+}
+
 export async function loadData(base = "data/") {
-	const [ topo, sites, meta, links, storage, flows, droughts, snowRaw, precipRaw ] = await Promise.all([
-		d3.json(`${base}ca.json`),
-		d3.csv(`${base}reservoir_filtered_data.csv`),
-		d3.csv(`${base}reservoir_meta.csv`),
-		d3.csv(`${base}reservoir_dis_link.csv`),
-		d3.csv(`${base}reservoir_storage_monthly.csv`),
-		d3.csv(`${base}river_flow_monthly.csv`),
-		d3.csv(`${base}drought_periods.csv`),
-		d3.json(`${base}snowpack_monthly.json`).catch(() => null),
-		d3.json(`${base}precip_monthly.json`).catch(() => null),
-	]);
+	// The map needs the first seven files; snowpack, precipitation and the data status are extras
+	// the page can do without (it says so in the data line instead of stopping).
+	const required = [
+		[ "ca.json", "json" ], [ "reservoir_filtered_data.csv", "csv" ], [ "reservoir_meta.csv", "csv" ],
+		[ "reservoir_dis_link.csv", "csv" ], [ "reservoir_storage_monthly.csv", "csv" ], [ "river_flow_monthly.csv", "csv" ],
+		[ "drought_periods.csv", "csv" ],
+	];
+	const optional = [ [ "snowpack_monthly.json", "json" ], [ "precip_monthly.json", "json" ], [ "data_status.json", "json" ] ];
+	const results = await Promise.allSettled([ ...required, ...optional ].map(([ n, k ]) => getFile(base, n, k)));
+	const failedRequired = results.slice(0, required.length).map((r, k) => (r.status === "rejected" ? required[k][0] : null)).filter(Boolean);
+	if (failedRequired.length) throw new DataLoadError(failedRequired);
+	const missingOptional = results.slice(required.length).map((r, k) => (r.status === "rejected" ? optional[k][0] : null)).filter(Boolean);
+	const [ topo, sites, meta, links, storage, flows, droughts, snowRaw, precipRaw, statusRaw ] = results.map((r) => (r.status === "fulfilled" ? r.value : null));
+	if (!storage.length) throw new DataLoadError([ "reservoir_storage_monthly.csv (empty)" ]);
 
 	const months = Array.from(new Set(storage.map((d) => d.date))).sort();
 	const idx = monthIndex(months);
@@ -224,6 +252,7 @@ export async function loadData(base = "data/") {
 	return {
 		months, dates, calMonth, avgYears, reservoirs, byId, tracked, floodControl, noData, provisional, droughtPeriods,
 		gauges: [ ...gauges.values() ], links: linkList, totals, snow, precip, counties, outline, countyMesh,
+		status: dataStatus(months, statusRaw, snowRaw, missingOptional),
 	};
 }
 
@@ -255,3 +284,21 @@ export function valueNote(r, i) {
 	return "";
 }
 
+
+// What the page says about the data's age: the last month on the timeline, the date the data
+// files last changed (data/data_status.json, written by scripts/data_status.py) and any extra
+// file that did not load. Without the status file the date falls back to the snowpack file's.
+export function dataStatus(months, statusRaw, snowRaw, missing = []) {
+	const through = months[months.length - 1];
+	const updated = statusRaw?.updated || snowRaw?.generated || null;
+	return { through, updated, missing, snowThrough: statusRaw?.snow_through ?? snowRaw?.months?.at(-1) ?? null };
+}
+
+// How many whole months the last data month is behind the latest month that should be complete
+// by `today` (operators file a month in the first days of the next, so the month before last
+// counts as late only after the 20th).
+export function monthsBehind(through, today = new Date()) {
+	const [ y, m ] = through.split("-").map(Number);
+	const expect = new Date(today.getFullYear(), today.getMonth() - (today.getDate() >= 20 ? 1 : 2), 1);
+	return (expect.getFullYear() - y) * 12 + (expect.getMonth() + 1 - m);
+}

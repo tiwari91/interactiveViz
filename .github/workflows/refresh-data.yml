@@ -1,5 +1,6 @@
 # Refresh the reservoir storage, river flow, snowpack and precipitation data from CDEC once a month, after the operators
-# have filed the previous month, and commit it only when something changed. The page computes
+# have filed the previous month, and commit it only when something changed (the scripts keep each file's "generated"
+# date and data_status.json's "updated" date when the data itself is the same, so an empty month commits nothing). The page computes
 # every count and date range from the data files, so a new month shows up without code changes.
 name: Refresh CDEC data
 
@@ -27,6 +28,8 @@ jobs:
         run: python3 scripts/fetch_snow.py
       - name: Rebuild precipitation (needs the storage months above)
         run: python3 scripts/fetch_precip.py
+      - name: Write the data status (latest month, date the data last changed)
+        run: python3 scripts/data_status.py
       - name: Commit if the data changed
         id: commit
         run: |

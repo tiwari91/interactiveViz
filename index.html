@@ -89,6 +89,8 @@
 	<link rel="preload" href="data/river_flow_monthly.csv" as="fetch" crossorigin>
 	<link rel="preload" href="data/drought_periods.csv" as="fetch" crossorigin>
 	<link rel="preload" href="data/snowpack_monthly.json" as="fetch" crossorigin>
+	<link rel="preload" href="data/precip_monthly.json" as="fetch" crossorigin>
+	<link rel="preload" href="data/data_status.json" as="fetch" crossorigin>
 	<script>
 		// In 3D (the default), also start three.js and the elevation grids for this quality.
 		(() => {
@@ -135,7 +137,8 @@
 			<img class="brand-logo" src="assets/logo.svg" alt="" width="36" height="36">
 			<span class="brand-text">California Drought Impact</span>
 		</a>
-		<p class="top-meta">California reservoirs <span class="sep" aria-hidden="true">/</span> <span class="num" data-count="range"></span></p>
+		<p class="top-meta">California reservoirs <span class="sep" aria-hidden="true">/</span> <span class="num" data-count="range"></span>
+			<span class="data-line" role="note"></span></p>
 		<nav class="top-tabs" aria-label="Sections">
 			<a href="#map" data-tab="map" aria-current="true">Map</a>
 			<a href="#analysis" data-tab="analysis">Analysis</a>
@@ -302,7 +305,7 @@
 	</main>
 
 	<footer class="site-footer">
-		<span class="credit">Data: California Data Exchange Center (CDEC), monthly reservoir storage, river flow and snow-pillow snowpack; relief from NOAA ETOPO1.</span>
+		<span class="credit">Data: California Data Exchange Center (CDEC), monthly reservoir storage, river flow and snow-pillow snowpack; relief from NOAA ETOPO1. <span class="data-line"></span>.</span>
 		<span>Source on <a href="https://github.com/tiwari91/interactiveViz">GitHub</a> · Apache-2.0</span>
 	</footer>
 </body>

@@ -32,6 +32,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from data_status import keep_generated  # same folder; keeps "generated" when nothing changed
+
 ROOT = Path(__file__).resolve().parent.parent
 REPORT = "https://cdec.water.ca.gov/reportapp/javareports?name={}"
 URL = ("https://cdec.water.ca.gov/dynamicapp/req/CSVDataServlet"
@@ -143,6 +145,7 @@ def main():
     out["statewide_reporting"] = [n for _, n in vals]
 
     path = ROOT / "data/snowpack_monthly.json"
+    keep_generated(path, out)
     path.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     print(f"wrote {path}: {len(months)} months, {len(ids)} stations"
           + (f"; no April 1 average for {', '.join(missing_avg)}" if missing_avg else ""))

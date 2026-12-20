@@ -444,3 +444,8 @@ body:has(.detail-card:not([hidden])) .stage-hint { display: none; }
 .labels-off .dpath-text { display: none; }
 .dpath-stop.dot-only .dpath-text { display: none; }
 @media (prefers-reduced-motion: reduce) { .flare.on * { animation: none !important; } .dpath-stop { transition: none; } }
+
+/* With the detail card open, the 3D toolbar wraps to the right of the card instead of running under it. */
+@media (min-width: 561px) {
+	body[data-mode="3d"]:has(.detail-card:not([hidden])) .controls-3d { max-width: calc(100% - 316px); }
+}

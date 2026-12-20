@@ -1336,9 +1336,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 				if (!v) return;
 				const [ tx, tz ] = world.project([ v.lon, v.lat ]);
 				const ty = world.groundY(tx, tz) * vScale;
-				const targetPos = new THREE.Vector3(tx, ty, tz);
-				const off = new THREE.Vector3().setFromSphericalCoords(v.dist, v.polar, v.az);
-				mover = flyTo(THREE, sc.camera, sc.controls, { pos: targetPos.clone().add(off), target: targetPos }, motionMs(1200));
+				// flyTo takes a pose (target, distance, polar and azimuth angles), not a position.
+				mover = flyTo(THREE, sc.camera, sc.controls, { target: [ tx, ty, tz ], dist: v.dist, polar: v.polar, az: v.az }, motionMs(1200));
 				audio.whoosh();
 			},
 			// Clean annotated PNG snapshot directly from the WebGL canvas (no UI chrome).

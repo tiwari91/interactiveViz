@@ -706,6 +706,12 @@ export function createResearchPanel(el, data, store, onFocusReservoir = () => {}
 		if (changed.includes("selected") && s.selected && data.byId.get(s.selected)?.hasData && !data.byId.get(s.selected)?.floodControl) {
 			cmpA = s.selected;
 			selA.value = cmpA;
+			// Picking the reservoir that is already on the other side would compare it with itself:
+			// move the other side to Shasta (Oroville when Shasta itself is picked).
+			if (cmpB === cmpA) {
+				cmpB = cmpA === "SHA" ? (pickId("ORO") || trackedSorted.find((r) => r.id !== cmpA)?.id) : (pickId("SHA") || trackedSorted.find((r) => r.id !== cmpA)?.id);
+				selB.value = cmpB;
+			}
 		}
 		if (changed.includes("dateIndex") || changed.includes("selected") || changed.includes("whatIf")) render(s);
 	});

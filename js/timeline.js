@@ -82,7 +82,11 @@ export function createTimeline(el, { dates, totals, droughtPeriods, provisional 
 		// High sits above its dot; Low sits below so it clears the drought-band labels along the top.
 		// On a narrow track the event flags fill the space above, so only the dots (with their
 		// tooltips) are kept.
-		if (w >= 420) mark.append("text").attr("class", "extreme-label").attr("y", ([ k ]) => (k === "Low" ? 12 : -7)).attr("text-anchor", "middle")
+		// A Low dot near the baseline would put its label on the event notch there, so it goes to the right instead.
+		const lowBeside = ([ k, i ]) => k === "Low" && y(totals[i].pct) + 12 > h - 8;
+		if (w >= 420) mark.append("text").attr("class", "extreme-label")
+			.attr("x", (d) => (lowBeside(d) ? 6 : 0)).attr("y", (d) => (lowBeside(d) ? 3 : d[0] === "Low" ? 12 : -7))
+			.attr("text-anchor", (d) => (lowBeside(d) ? "start" : "middle"))
 			.text(([ k, i ]) => `${k} ${fmtPct(totals[i].pct)}`);
 		// Key events (insights.js): small notches on the baseline under each flag; click to jump.
 		svg.selectAll(".event-mark").data(events).join("path").attr("class", "event-mark")

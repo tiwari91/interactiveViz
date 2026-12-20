@@ -137,6 +137,18 @@ All counts and date ranges on the page are computed from these files; none is ha
     1st of that month and the 1st of the next. The 2D map washes the mountain counties of each section white by its %
     (a region indication, not the actual snow extent).
 
+- **Water-year charts** (`js/yearCharts.js`, under the Analysis charts, both linked to the timeline; click a month to
+  move it there; each has a "Show as a table" view):
+  - **Drought years compared**: statewide % full at the end of each month, October to September, for this water year
+    against the drought water years 2014, 2015, 2021 and 2022 and the average of every complete water year on the page
+    (2012 onward). The other years are drawn faint behind them; each drought year can be hidden with its button.
+  - **Snowpack by Sierra section**: North, Central and South % of the April 1 average on the 1st of each month of the
+    timeline's water year (from `data/snowpack_monthly.json`), with the statewide figure and the record's median.
+- **Data line**: "Data through Nov 2026 · updated 12 Dec 2026" in the top bar and the footer comes from
+  `data/data_status.json` (written by `scripts/data_status.py`): the last storage month, and the date the data files last
+  changed. The page says so when the refresh is late or an extra file (snowpack, precipitation) did not load; if a file the
+  map needs fails, the loading card names it and offers "Try again".
+
 ## After the original installation
 
 Yoon Chung Han's *California Drought Impact* (2016–17) was laser-cut wood, projection mapping and MaxMSP
@@ -198,6 +210,9 @@ Refresh the data:
   it ends at the last storage month). Takes under a minute.
 - `python3 scripts/fetch_snow.py`: CDEC snow pillows → `data/snowpack_monthly.json` (run after `fetch_cdec.py`; it
   ends at the last storage month). Takes about six minutes.
+- `python3 scripts/data_status.py`: writes `data/data_status.json` (run last). Its "updated" date, and the "generated"
+  date inside the snowpack and precipitation files, change only when the data itself changes, so the monthly workflow
+  commits nothing in a month when CDEC had nothing new.
 
 Dam types for the largest reservoirs follow the real structures; the rest are a reasonable guess by size and
 setting. Lake outlines are generated, not surveyed.
@@ -212,7 +227,7 @@ saves screenshots to `tests/screenshots/`.
 ```sh
 CHROME_BIN=/path/to/chrome-headless-shell node tests/check.mjs
 # PLAYWRIGHT_FROM=/path/to/package.json selects which install of playwright to load
-# ONLY=zoom (or layers, drought) runs one group of checks, in a couple of minutes
+# ONLY=zoom (or layers, drought, years) runs one group of checks, in a couple of minutes
 ```
 
 On a Mac the checks draw with the GPU through Metal, so the full run takes about 8 minutes; elsewhere they use

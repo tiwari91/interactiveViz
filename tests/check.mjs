@@ -2,7 +2,7 @@
 //   CHROME_BIN=/path/to/chrome-headless-shell node tests/check.mjs
 //   PLAYWRIGHT_FROM (or PW_REQUIRE)=/path/to/package.json picks the playwright install.
 //   CHROME_ARGS replaces the default GL flags (Metal on a Mac, SwiftShader elsewhere).
-//   ONLY=zoom | layers | drought | firstvisit runs one group of checks.
+//   ONLY=zoom | layers | drought | firstvisit | years runs one group of checks.
 //   SECTION=base,2d,3d-a,3d-b,motion,phone runs only those parts; node tests/run.mjs runs all parts side by side.
 //   SHOTS=all also saves the screenshot gallery (close-ups and dam angles), which no check reads.
 // Serves the repo on a free port, runs the checks, saves screenshots to tests/screenshots/.
@@ -475,6 +475,84 @@ async function snowChecks(page) {
 		`${melts.map((x) => `${x.m}: ${x.count}`).join(", ")}; ${lines.length} inflows, ${lines.filter((l) => l.y0 > l.y1).length} run downhill`);
 }
 
+// Water-year charts (js/yearCharts.js), the data line, the Views menu and data-file failures.
+// Every expected value is recomputed here from the data files.
+async function yearChartChecks(page, browser, base) {
+	const status = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "data_status.json"), "utf8"));
+	const csvLast = fs.readFileSync(path.join(ROOT, "data", "reservoir_storage_monthly.csv"), "utf8").trim().split("\n").slice(1).map((l) => l.split(",")[1]).sort().pop();
+	const MON = [ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" ];
+	const [ sy, sm ] = status.through.split("-").map(Number);
+	const [ uy, um, ud ] = status.updated.split("-").map(Number);
+	const wantLine = `Data through ${MON[sm - 1]} ${sy} · updated ${ud} ${MON[um - 1]} ${uy}`;
+	const line = await page.locator(".top-meta .data-line").innerText();
+	check("Data line in the top bar names the last month and the update date from data_status.json", status.through === csvLast && line.startsWith(wantLine), `"${line}" vs "${wantLine}" (CSV ends ${csvLast})`);
+	await page.evaluate(() => document.querySelector(".charts-wide").scrollIntoView());
+	const d = await page.evaluate(() => {
+		const svg = document.querySelector("[data-chart=drought-years] svg");
+		return { lines: +svg.dataset.lines, years: [ ...svg.querySelectorAll(".yc-line") ].map((p) => p.dataset.series) };
+	});
+	check("Drought-years chart draws 2014, 2015, 2021, 2022, the average and this water year", [ "wy2014", "wy2015", "wy2021", "wy2022", "avg", "now" ].every((k) => d.years.includes(k)) && d.lines >= 6, JSON.stringify(d));
+	// The average for April, recomputed from the statewide totals over complete water years.
+	const avg = await page.evaluate(() => {
+		const dv = window.droughtViz.data;
+		const by = new Map();
+		dv.dates.forEach((dt, i) => {
+			const wy = dt.getMonth() >= 9 ? dt.getFullYear() + 1 : dt.getFullYear();
+			if (!by.has(wy)) by.set(wy, new Array(12).fill(null));
+			by.get(wy)[(dt.getMonth() + 3) % 12] = dv.totals[i].reporting ? dv.totals[i].pct : null;
+		});
+		const full = [ ...by.values() ].filter((v) => v.every((x) => x !== null));
+		const apr = full.reduce((a, v) => a + v[6], 0) / full.length;
+		const row = [ ...document.querySelectorAll("[data-chart=drought-years] .js-table tbody tr") ].find((r) => r.querySelector("th").textContent === "Average");
+		return { want: Math.round(apr * 100), shown: row ? row.querySelectorAll("td")[6].textContent : null, years: full.length };
+	});
+	check("Drought-years average (April) matches the mean over complete water years", avg.shown === `${avg.want}%`, JSON.stringify(avg));
+	await page.evaluate(() => document.querySelector("[data-chart=drought-years] .yc-key[data-year=\"2014\"]").click());
+	const after = await page.evaluate(() => [ ...document.querySelectorAll("[data-chart=drought-years] .yc-line") ].map((p) => p.dataset.series));
+	await page.evaluate(() => document.querySelector("[data-chart=drought-years] .yc-key[data-year=\"2014\"]").click());
+	check("Drought-years chart: a year's button hides and shows its line", !after.includes("wy2014") && (await page.evaluate(() => Boolean(document.querySelector("[data-chart=drought-years] .yc-line[data-series=wy2014]")))));
+	// Snowpack by section: the timeline's month on the chart equals the JSON's statewide value.
+	const J = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "snowpack_monthly.json"), "utf8"));
+	await setState(page, { dateIndex: await monthIndex(page, "2023-03"), playing: false });
+	await page.waitForTimeout(300);
+	const sn = await page.evaluate(() => {
+		const box = document.querySelector("[data-chart=snow-regions]");
+		return { val: box.querySelector(".js-val").textContent, lines: [ ...box.querySelectorAll(".yc-line") ].map((p) => p.dataset.series) };
+	});
+	const sw = Math.round(J.statewide[J.months.indexOf("2023-03")]);
+	check("Snowpack-by-section chart follows the timeline (North, Central, South, statewide and median; Mar 2023 value)", sn.val.startsWith(`${sw}%`) && [ "north", "central", "south", "state", "median" ].every((k) => sn.lines.includes(k)), JSON.stringify(sn));
+	// Clicking a month on the snow chart moves the timeline to that month of the same water year.
+	const box = await page.locator("[data-chart=snow-regions] svg").boundingBox();
+	await page.mouse.click(box.x + 38 + (box.width - 38 - 16) * (6 / 11), box.y + box.height / 2);
+	const m = (await page.evaluate(() => window.droughtViz.data.months[window.droughtViz.store.get().dateIndex]));
+	check("Clicking the snowpack chart moves the timeline (April of that water year)", m === "2023-04", m);
+	// Views menu: every viewpoint leaves the camera at a real position (a NaN camera draws nothing).
+	await page.evaluate(() => window.scrollTo(0, 0));
+	const cams = [];
+	for (const v of [ "sierra", "delta", "socal", "overview" ]) {
+		await page.selectOption(".js-view", v);
+		await page.waitForTimeout(1600);
+		cams.push(await debug3d(page, "c.sc.camera.position.toArray()"));
+	}
+	check("Views menu: every viewpoint flies the camera to a real position", cams.every((p) => p.every(Number.isFinite)), JSON.stringify(cams.map((p) => p.map(Math.round))));
+	// A missing required file: the loading card names it and offers a retry. A missing extra file
+	// (snowpack): the page still opens and the data line says so.
+	const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+	const p2 = await ctx.newPage();
+	await p2.route("**/data/reservoir_meta.csv", (r) => r.fulfill({ status: 404, body: "" }));
+	await p2.goto(`${base}/?mode=2d`);
+	await p2.waitForSelector("#loading.failed", { timeout: 30000 }).catch(() => {});
+	const fail = await p2.evaluate(() => ({ text: document.querySelector(".loading-text").textContent, retry: Boolean(document.querySelector(".loading-retry")) }));
+	check("A data file that fails to load is named, with a Try again button", /reservoir_meta\.csv/.test(fail.text) && fail.retry, fail.text);
+	await p2.unroute("**/data/reservoir_meta.csv");
+	await p2.route("**/data/snowpack_monthly.json", (r) => r.fulfill({ status: 404, body: "" }));
+	await p2.goto(`${base}/?mode=2d`);
+	await p2.waitForFunction(() => document.body.dataset.ready === "true", null, { timeout: 60000 }).catch(() => {});
+	const soft = await p2.evaluate(() => ({ ready: document.body.dataset.ready, line: document.querySelector(".top-meta .data-line")?.textContent }));
+	check("A missing snowpack file does not stop the page; the data line says it did not load", soft.ready === "true" && /snowpack not loaded/.test(soft.line), JSON.stringify(soft));
+	await ctx.close();
+}
+
 // Drought animations (three/droughtFx.js), every expectation recomputed here from the data.
 async function droughtChecks(page) {
 	const at = async (m, wait = 2200) => {
@@ -718,6 +796,11 @@ async function main() {
 			check("Zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
 			return;
 		}
+		if (process.env.ONLY === "years") {
+			await yearChartChecks(page, browser, base);
+			check("Zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
+			return;
+		}
 		if (process.env.ONLY === "firstvisit") {
 			await firstVisitChecks(browser, base);
 			return;
@@ -787,6 +870,7 @@ async function main() {
 			await precipOutlookChecks(page);
 			await snowChecks(page);
 			await droughtChecks(page);
+			await yearChartChecks(page, browser, base);
 			await setState(page, { dateIndex: 0, playing: true });
 			await page.waitForTimeout(900);
 			const pl = await stateOf(page);

@@ -149,7 +149,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			return Math.min(1, Math.max(0, a - z) / 70);
 		});
 		const mainRivers = createMainRivers(THREE, world, outflow.router, shared, basins);
-		const riparian = createRiparian(THREE, outflow, outflow.router, basins, world, ui.quality);
+		const riparian = createRiparian(THREE, outflow, outflow.router, basins, world, ui.quality, terrain.patchHeight);
 		// Waterbirds, vultures, deer and cattle round each dam, for close views (High quality only).
 		// Polyfork shore props (boat ramps, pump houses, windmills) join it when they load; without
 		// them the rest of the layer is drawn as before.
@@ -1608,7 +1608,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			riverLevelsReady: () => outflow.levelsReady(),
 			lakeEdgeSoft: () => Boolean(lakes.mesh.material.uniforms.uBed?.value) && /edgeA/.test(lakes.mesh.material.fragmentShader),
 			wildlife: () => wildlife.debug(),
-			riparian: () => ({ ...riparian.counts, minVeg: riparian.minVegetation(), fade: riparian.fade }),
+			riparian: () => ({ ...riparian.finish().counts, minVeg: riparian.minVegetation(), fade: riparian.fade }),
 			// For tests: the largest step (metres) between a land DEM cell and the mean of its neighbours.
 			maxSpike() {
 				const { rows, cols, data: z } = world.elev;

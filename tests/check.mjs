@@ -1534,6 +1534,9 @@ async function main() {
 		check("Grass is golden in a drought September, green in a wet April", gold[1] > 0.7 && gold[0] < 0.2, `Apr 2017 ${gold[0].toFixed(2)}, Sep 2014 ${gold[1].toFixed(2)}`);
 		const rf = await debug3d(page, "c.riparian()");
 		check("Woodland and shrubs beyond the river banks", rf.forest > 1000 && rf.shrub > 500, `${rf.forest} forest trees, ${rf.shrub} shrubs`);
+		// Trees used to stand several times taller than the dams beside them.
+		const size = await debug3d(page, "(() => { let tall = 0; let lake = 0; let n = 0; c.sc.scene.getObjectByName('riparian').traverse((o) => { if (!o.isInstancedMesh || o.name === 'trees-rock' || o.name === 'trees-blob') return; const a = o.instanceMatrix.array; for (let i = 0; i < a.length; i += 16) { n++; tall = Math.max(tall, Math.hypot(a[i + 4], a[i + 5], a[i + 6]) * 1.6); for (const b of c.basins.basins) { if (Math.abs(a[i + 12] - b.cx) > b.reach || Math.abs(a[i + 14] - b.cz) > b.reach) continue; const [ u, v ] = b.toLocal(a[i + 12], a[i + 14]); if (u > b.dam.u && b.sOf(u, v) < 1) lake++; } } }); return { tall, lake, n }; })()");
+		check("Trees are smaller than the dams and never stand in a lake", size.n > 1000 && size.tall < 0.8 && size.lake === 0, `tallest ${size.tall.toFixed(2)} units, ${size.lake} of ${size.n} in a lake`);
 		check("No lake water above the shoreline: the water fades out where the bed meets the level", await debug3d(page, "c.lakeEdgeSoft()"));
 		check("Rivers have trees and boulders along their banks", rip.pine + rip.broad > 1000 && rip.rock > 200, `${rip.pine} conifers, ${rip.broad} broadleaf, ${rip.rock} boulders`);
 		check("Bank trees grow only on vegetated ground", rip.minVeg >= 0.05, `lowest vegetation under a tree ${rip.minVeg.toFixed(2)}`);

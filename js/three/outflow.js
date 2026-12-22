@@ -1285,16 +1285,18 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 	let compareAttr = null;
 	let compareOutlet = null;
 
-	// Points along both banks of every river, for riparian trees and boulders.
-	function bankPoints(step = 1.1) {
+	// Points along both banks of every river, for riparian trees and boulders (`main` adds the
+	// valley main stems, which carry no groves of their own).
+	function bankPoints(step = 1.1, main = false) {
 		const pts = [];
 		for (const st of strips) {
-			if (st.kind === KIND.CHUTE || st.kind === KIND.MAIN) continue;
-			const full = widthFor(st.kind, 1) * BANK;
+			if (st.kind === KIND.CHUTE || (st.kind === KIND.MAIN && !main)) continue;
+			const full = widthFor(st.kind, 1);
 			for (let i = 0; i < st.centre.length; i++) {
 				const d = st.alongs[i];
 				if (Math.floor(d / step) === Math.floor((st.alongs[i - 1] ?? -1) / step)) continue;
-				const half = st.shape(i, d) * full;
+				// (A main stem's ends taper out over ground its water still covers when it joins another.)
+				const half = (st.kind === KIND.MAIN ? Math.max(st.shape(i, d), 0.8) : st.shape(i, d)) * full * bankAt(st, d);
 				const [ sx, sz ] = st.frames[i];
 				pts.push({ x: st.centre[i][0], z: st.centre[i][2], sx, sz, half, kind: st.kind, along: d });
 			}

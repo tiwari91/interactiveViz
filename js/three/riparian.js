@@ -2,12 +2,23 @@
 // trunk; broadleaf trees are clumps of irregular lobes. Both are vertex-shaded darker below,
 // sit on a soft contact shadow, grow only where the ground is vegetated, crowd the water's
 // edge in groves, and shrink away with distance so the state overview never shows dots.
+//
+// Size: the dams are drawn some way over true scale, so trees are too, but well below them (a big
+// pine is about a tenth of a big dam's length across the screen, not the size of its wall). They
+// ease toward true scale at street level and grow a little with distance, so a tree never gets
+// thinner than a pixel and shimmers.
+//
+// Only what is near is drawn: the trees live in square cells, each with its own instanced meshes,
+// which are culled by the view and by distance. Where each grove stands is worked out at the start;
+// its trees are placed when the browser is idle, or when the camera comes near first.
 import { fbm, hash2 } from "./world.js";
 import { vegetation } from "./terrain.js";
 import { regionOf } from "./regions.js";
 
-const FADE_NEAR = 160;
-const FADE_FAR = 320;
+const FADE_NEAR = 85;
+const FADE_FAR = 155;
+const PLAIN = 48; // beyond this distance a cell's trees use their plain, few-sided shapes
+const SHADE = 48; // and beyond this one they cast no shadow
 
 // Merge non-indexed geometries, colouring each part (darker toward its own base).
 function merge(THREE, parts) {
@@ -73,11 +84,11 @@ function conifer(THREE) {
 	parts.push({ geom: trunk, color: 0x4b3523, shade: 0.35 });
 	// Five staggered, slightly asymmetric bough tiers for an organic Sierra pine/fir silhouette.
 	[
-		[ 0.44, 0.52, 0.26, 0.015, -0.01, 0x264129 ],
-		[ 0.38, 0.48, 0.50, -0.012, 0.014, 0x2a462d ],
-		[ 0.31, 0.45, 0.74, 0.01, 0.012, 0x2f4d32 ],
-		[ 0.23, 0.42, 0.96, -0.008, -0.01, 0x355537 ],
-		[ 0.14, 0.38, 1.16, 0.0, 0.0, 0x3c5e3d ],
+		[ 0.4, 0.5, 0.2, 0.015, -0.01, 0x22392a ],
+		[ 0.34, 0.48, 0.44, -0.012, 0.014, 0x27402b ],
+		[ 0.27, 0.46, 0.7, 0.01, 0.012, 0x2d4930 ],
+		[ 0.19, 0.44, 0.94, -0.008, -0.01, 0x345236 ],
+		[ 0.1, 0.42, 1.18, 0.0, 0.0, 0x3d5c3c ],
 	].forEach(([ r, h, y, ox, oz, col ], k) => {
 		const g = jitter(new THREE.ConeGeometry(r, h, 9, 1), 0.3, k * 17 + 3);
 		g.rotateY(k * 0.65);
@@ -85,6 +96,23 @@ function conifer(THREE) {
 		parts.push({ geom: g, color: col, shade: 0.58 });
 	});
 	return merge(THREE, parts);
+}
+
+// The same trees seen from far off, where one is a few pixels tall: a handful of faces each.
+function plainConifer(THREE) {
+	const parts = [ [ 0.4, 0.95, 0.18, 0x25402a ], [ 0.26, 0.95, 0.66, 0x31502f ] ].map(([ rad, h, y, color ]) => {
+		const geom = new THREE.ConeGeometry(rad, h, 5, 1, true);
+		geom.translate(0, y + h / 2, 0);
+		return { geom, color, shade: 0.55 };
+	});
+	return merge(THREE, parts);
+}
+
+function plainCrown(THREE, color, y, w, h) {
+	const geom = jitter(new THREE.IcosahedronGeometry(1, 0), 0.3, 7);
+	geom.scale(w, h, w);
+	geom.translate(0, y, 0);
+	return merge(THREE, [ { geom, color, shade: 0.6, round: [ 0, y, 0 ] } ]);
 }
 
 function broadleaf(THREE, detail = 0) {
@@ -140,13 +168,13 @@ function willow(THREE) {
 // Species: which mesh draws it, its crown colour, and its shape ranges (scale, width, height).
 // Instance colours are the crown colour over the mesh's own crown colour, so trunks stay brown.
 const SPECIES = {
-	ponderosa: { mesh: "conifer", crown: 0x2b4a2e, sc: [ 0.7, 1.1 ], w: [ 0.7, 0.9 ], h: [ 1.25, 1.7 ] },
+	ponderosa: { mesh: "conifer", crown: 0x3a5c3a, sc: [ 0.7, 1.1 ], w: [ 0.7, 0.9 ], h: [ 1.25, 1.7 ] },
 	grayPine: { mesh: "conifer", crown: 0x66755c, sc: [ 0.55, 0.8 ], w: [ 0.45, 0.6 ], h: [ 1.1, 1.45 ] },
 	blackOak: { mesh: "broad", crown: 0x55703a, sc: [ 0.5, 0.9 ], w: [ 0.95, 1.3 ], h: [ 0.85, 1.05 ] },
-	cottonwood: { mesh: "broad", crown: 0x7c9a3a, sc: [ 0.65, 1.1 ], w: [ 0.85, 1.1 ], h: [ 1.15, 1.45 ] },
+	cottonwood: { mesh: "broad", crown: 0x66803a, sc: [ 0.65, 1.1 ], w: [ 0.85, 1.1 ], h: [ 1.15, 1.45 ] },
 	liveOak: { mesh: "oak", crown: 0x3e5530, sc: [ 0.55, 0.95 ], w: [ 1.0, 1.35 ], h: [ 0.8, 1.0 ] },
 	blueOak: { mesh: "oak", crown: 0x7b876a, sc: [ 0.5, 0.85 ], w: [ 0.95, 1.25 ], h: [ 0.8, 1.0 ] },
-	willow: { mesh: "willow", crown: 0x8fa04a, sc: [ 0.55, 0.95 ], w: [ 0.9, 1.3 ], h: [ 0.9, 1.2 ] },
+	willow: { mesh: "willow", crown: 0x74844a, sc: [ 0.55, 0.95 ], w: [ 0.9, 1.3 ], h: [ 0.9, 1.2 ] },
 };
 const SHRUBS = {
 	chaparral: { crown: 0x4f5c34, sc: [ 0.3, 0.55 ] },
@@ -164,48 +192,47 @@ function fadeByDistance(mat) {
 	transformed.y *= uUnsquash;
 	{
 		vec3 base = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-		float f = 1.0 - smoothstep(${FADE_NEAR.toFixed(1)}, ${FADE_FAR.toFixed(1)}, distance(base, cameraPosition));
-		transformed *= f;
+		float d = distance(base, cameraPosition);
+		float size = mix(0.3, 1.0, smoothstep(1.0, 9.0, d)) * (1.0 + 1.7 * smoothstep(24.0, 150.0, d));
+		transformed *= size * (1.0 - smoothstep(${FADE_NEAR.toFixed(1)}, ${FADE_FAR.toFixed(1)}, d));
 	}`);
 	};
 	return mat;
 }
 
-export function createRiparian(THREE, outflow, router, basins, world, quality) {
-	const high = quality === "high";
-	const maxTrees = high ? 8000 : 2200;
-	const maxForest = high ? 9000 : 1600;
-	const maxShrubs = high ? 8000 : 1200;
-	const maxRocks = high ? 1400 : 400;
-	let seed = 11;
-	const rnd = () => {
+const smoothstep = (a, b, x) => {
+	const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+	return t * t * (3 - 2 * t);
+};
+const lerp = ([ a, b ], t) => a + (b - a) * t;
+const randomFrom = (seed0) => {
+	let seed = (Math.abs(Math.floor(seed0)) % 2147483646) + 1;
+	return () => {
 		seed = (seed * 16807) % 2147483647;
 		return seed / 2147483647;
 	};
+};
+const CELL = 26; // world units across one cell of trees
+const SIZE = 0.19; // world size of a tree against its mesh
+
+export function createRiparian(THREE, outflow, router, basins, world, quality, drawnGround = null) {
+	const high = quality === "high";
+	const maxTrees = high ? 24000 : 2200;
+	const maxForest = high ? 38000 : 1600;
+	const maxShrubs = high ? 16000 : 1200;
+	const maxRocks = high ? 1400 : 400;
+	// Low quality has far fewer trees, so each stands for more of them.
+	const size = high ? SIZE : SIZE * 1.6;
+	const rnd = randomFrom(11);
 
 	const treeMat = fadeByDistance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }));
-	const rockMat = fadeByDistance(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true }));
+	const rockMat = fadeByDistance(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }));
 	const broadGeom = broadleaf(THREE, 0);
-	const pines = new THREE.InstancedMesh(conifer(THREE), treeMat, maxTrees + maxForest);
-	const broads = new THREE.InstancedMesh(broadGeom, treeMat, maxTrees + maxForest);
-	// Low shrubs: the broadleaf clump, squashed and small.
-	const shrubs = new THREE.InstancedMesh(broadGeom, treeMat, maxShrubs);
-	const oaks = new THREE.InstancedMesh(oak(THREE), treeMat, maxTrees + maxForest);
-	const willows = new THREE.InstancedMesh(willow(THREE), treeMat, maxTrees);
-	const meshOf = { conifer: pines, broad: broads, oak: oaks, willow: willows };
-	// Each mesh's own crown colour, which an instance colour scales to the species' colour.
-	const baseCrown = { conifer: 0x2f4a33, broad: 0x4d6a34, oak: 0xa0a0a0, willow: 0xa0a0a0, shrub: 0x4d6a34 };
-	const crownTint = (mesh, hex, jit) => {
-		const b = new THREE.Color(baseCrown[mesh]);
-		c.set(hex);
-		c.setRGB(c.r / b.r, c.g / b.g, c.b / b.b).multiplyScalar(jit);
-		return c;
-	};
+	const broadPlain = plainCrown(THREE, 0x4d6a34, 0.64, 0.42, 0.42);
 	const rock = jitter(new THREE.DodecahedronGeometry(0.28, 0), 0.36, 71);
 	rock.scale(1.18, 0.68, 0.96);
 	rock.computeVertexNormals();
-	const rocks = new THREE.InstancedMesh(rock, rockMat, maxRocks);
-	// Soft contact shadow under every tree (also on Low quality, where there is no shadow map).
+	// Soft contact shadow under every tree on Low quality, which has no shadow map.
 	const blobTex = (() => {
 		const c = document.createElement("canvas");
 		c.width = c.height = 64;
@@ -220,23 +247,36 @@ export function createRiparian(THREE, outflow, router, basins, world, quality) {
 	const blobGeom = new THREE.PlaneGeometry(1, 1);
 	blobGeom.rotateX(-Math.PI / 2);
 	const blobMat = fadeByDistance(new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
-	const blobs = new THREE.InstancedMesh(blobGeom, blobMat, (maxTrees + maxForest) * 2);
-	blobs.renderOrder = 1;
-	for (const m of [ pines, broads, rocks, shrubs, oaks, willows ]) {
-		m.castShadow = high;
-		m.receiveShadow = true;
-	}
-	// Instances spread over the whole state; the base geometry's bounds would cull them.
-	for (const m of [ pines, broads, rocks, blobs, shrubs, oaks, willows ]) m.frustumCulled = false;
+	// Low shrubs: the broadleaf clump, squashed and small.
+	const kinds = {
+		conifer: { geom: conifer(THREE), plain: plainConifer(THREE), mat: treeMat },
+		broad: { geom: broadGeom, plain: broadPlain, mat: treeMat },
+		oak: { geom: oak(THREE), plain: plainCrown(THREE, 0xa0a0a0, 0.5, 0.5, 0.34), mat: treeMat },
+		willow: { geom: willow(THREE), plain: plainCrown(THREE, 0xa0a0a0, 0.38, 0.27, 0.36), mat: treeMat },
+		rock: { geom: rock, mat: rockMat },
+		blob: { geom: blobGeom, mat: blobMat },
+	};
+	// Each mesh's own crown colour, which an instance colour scales to the species' colour.
+	const baseCrown = { conifer: 0x2f4a33, broad: 0x4d6a34, oak: 0xa0a0a0, willow: 0xa0a0a0, shrub: 0x4d6a34 };
+	const c = new THREE.Color();
+	const tints = new Map();
+	const crownTint = (mesh, hex, jit) => {
+		const key = mesh + hex;
+		if (!tints.has(key)) {
+			const b = new THREE.Color(baseCrown[mesh]);
+			const t = new THREE.Color(hex);
+			tints.set(key, [ t.r / b.r, t.g / b.g, t.b / b.b ]);
+		}
+		const t = tints.get(key);
+		return c.setRGB(t[0] * jit, t[1] * jit, t[2] * jit);
+	};
 
 	const m4 = new THREE.Matrix4();
 	const q = new THREE.Quaternion();
 	const e = new THREE.Euler();
 	const s = new THREE.Vector3();
 	const v = new THREE.Vector3();
-	const c = new THREE.Color();
 	const counts = { pine: 0, broad: 0, rock: 0, shrub: 0, bank: 0, forest: 0, rejected: 0, species: {} };
-	const used = { conifer: 0, broad: 0, oak: 0, willow: 0 };
 	// The region (socal, sierra, foothill) of the reservoir nearest a point.
 	const regionDams = basins.basins.map((b) => ({ at: b.toWorld(b.dam.u, 0), region: regionOf(b.r) }));
 	const regionAt = (x, z) => {
@@ -254,8 +294,7 @@ export function createRiparian(THREE, outflow, router, basins, world, quality) {
 	// Which tree grows here: willows and cottonwoods by the water; ponderosa with black oak up
 	// high and gray pine with live oak lower in the Sierra; blue oak savanna in the foothills;
 	// coast live oak (and sycamore-like cottonwood) among the southern scrub.
-	const pickSpecies = (region, m, wet, riparianBank) => {
-		const h = rnd();
+	const pickSpecies = (h, region, m, wet, riparianBank) => {
 		if (wet) return h < 0.55 ? "willow" : "cottonwood";
 		if (riparianBank && h < 0.45) return "cottonwood";
 		if (region === "socal") return h < 0.75 ? "liveOak" : "cottonwood";
@@ -263,186 +302,296 @@ export function createRiparian(THREE, outflow, router, basins, world, quality) {
 		if (m > 900) return h < 0.72 ? "ponderosa" : "blackOak";
 		return h < 0.3 ? "grayPine" : h < 0.6 ? "ponderosa" : h < 0.82 ? "liveOak" : "blackOak";
 	};
-	const lerp = ([ a, b ], t) => a + (b - a) * t;
-	const damAt = basins.basins.map((b) => [ ...b.toWorld(b.dam.u - 0.6, 0), b.dam.halfWidth * 1.15 + 1 ]);
-	const onLake = (x, z) => {
-		if (damAt.some(([ dx, dz, r ]) => Math.hypot(x - dx, z - dz) < r) || outflow.nearChute(x, z)) return true;
+	// River water, on a fine grid, so no tree stands in a river.
+	const WET = 0.4;
+	const wetKey = (x, z) => Math.floor(x / WET) * 65536 + Math.floor(z / WET);
+	const wet = new Set();
+	let last = null;
+	for (const p of outflow.bankPoints(0.35, true)) {
+		// Points of one river can lie further apart than a cell: fill in between them.
+		const gap = last && p.along > last.along ? Math.hypot(p.x - last.x, p.z - last.z) : 0;
+		const fill = gap < 3 ? Math.ceil(gap / 0.35) : 0;
+		for (let k = 0; k < Math.max(1, fill); k++) {
+			const t = k / Math.max(1, fill);
+			const [ x, z ] = [ p.x + (t && (last.x - p.x) * t), p.z + (t && (last.z - p.z) * t) ];
+			for (let o = -0.6; o <= 0.6001; o += Math.min(0.24, 0.3 / p.half)) wet.add(wetKey(x + p.sx * p.half * o, z + p.sz * p.half * o));
+		}
+		last = p;
+	}
+
+	// The dam wall and its abutments: a box along its crest, with room for the powerhouse below.
+	const damAt = basins.basins.map((b) => ({ b, at: b.toWorld(b.dam.u, 0), reach: b.dam.halfWidth * 1.1 + 3 }));
+	const onDam = (x, z) => damAt.some(({ b, at, reach }) => {
+		if (Math.abs(x - at[0]) > reach || Math.abs(z - at[1]) > reach) return false;
+		const [ u, v ] = b.toLocal(x, z);
+		return Math.abs(v) < b.dam.halfWidth * 1.06 + 0.2 && u > b.dam.u - 2.2 && u < b.dam.u + 1.2;
+	});
+	// Any lake's bed or shore, full to the brim (where two lakes' ground overlaps, surfaceAt only
+	// names one of them).
+	const inLake = (x, z) => basins.basins.some((b) => {
+		if (Math.abs(x - b.cx) > b.reach || Math.abs(z - b.cz) > b.reach) return false;
+		const [ u, v ] = b.toLocal(x, z);
+		return u > b.dam.u - 0.3 && b.sOf(u, v) < 1.05;
+	});
+	// Height of open ground at a point, or null on a lake bed, a dam, a chute or a river.
+	const openGround = (x, z) => {
+		if (wet.has(wetKey(x, z)) || onDam(x, z) || inLake(x, z)) return null;
+		if (outflow.nearChute(x, z, 0.3)) return null;
 		const sfc = basins.surfaceAt(x, z);
-		return Boolean(sfc && (sfc.zone === "bowl" || sfc.zone === "shore"));
+		if (sfc && (sfc.zone === "bowl" || sfc.zone === "shore")) return null;
+		return sfc ? sfc.h : world.groundY(x, z);
 	};
-	// Woodiness of the ground at a point: elevation belt, slope, desert, from the same rules as the colours.
-	const woody = (x, z) => {
+	// The ground at a point: how wooded (elevation belt, slope, desert, from the same rules as the
+	// colours), its height above the sea, and how moist: north-facing slopes and hollows keep water.
+	const groundOf = (x, z) => {
 		const [ lon, lat ] = world.unproject(x, z);
 		const m = world.metresAt(lon, lat);
 		const d = 0.6;
-		const hx = router.surface(x + d, z) - router.surface(x - d, z);
-		const hz = router.surface(x, z + d) - router.surface(x, z - d);
-		const slopeY = 2 * d / Math.hypot(hx, 2 * d, hz);
-		return { veg: vegetation(m, slopeY, lon, lat), m };
+		const [ e1, w1, s1, n1 ] = [ router.surface(x + d, z), router.surface(x - d, z), router.surface(x, z + d), router.surface(x, z - d) ];
+		const hx = e1 - w1;
+		const hz = s1 - n1;
+		const run = Math.hypot(hx, 2 * d, hz);
+		const hollow = (e1 + w1 + s1 + n1) / 4 - router.surface(x, z);
+		// North is -z: ground that falls toward the north faces it.
+		const moist = Math.min(1, Math.max(0, 0.5 + 0.7 * hz / run + 2.2 * hollow));
+		return { veg: vegetation(m, 2 * d / run, lon, lat), m, moist, corridor: m >= 5 && !(lon > -117.2 && lat < 36) };
+	};
+
+	// ---- Where the groves stand
+	const cells = new Map();
+	const cellAt = (x, z) => {
+		const i = Math.floor(x / CELL);
+		const j = Math.floor(z / CELL);
+		const key = `${i},${j}`;
+		if (!cells.has(key)) cells.set(key, { i, j, groves: [], rocks: [], meshes: null, group: null, x: (i + 0.5) * CELL, z: (j + 0.5) * CELL });
+		return cells.get(key);
 	};
 	const placed = [];
-	const blob = (x, y, z, r) => {
-		if (blobs.count >= (maxTrees + maxForest) * 2) return;
-		m4.compose(v.set(x, y + 0.02, z), q.identity(), s.set(r, 1, r));
-		blobs.setMatrixAt(blobs.count++, m4);
+	const plan = { bank: 0, forest: 0, shrub: 0, rock: 0 };
+	const cap = { bank: maxTrees, forest: maxForest, shrub: maxShrubs };
+	const grove = (kind, x, z, n, r, g, nearWater, scrub) => {
+		const trees = Math.min(n, cap[kind] - plan[kind]);
+		const shrubs = Math.min(scrub, cap.shrub - plan.shrub);
+		if (trees <= 0 && shrubs <= 0) return;
+		plan[kind] += Math.max(0, trees);
+		plan.shrub += Math.max(0, shrubs);
+		cellAt(x, z).groves.push({ kind, x, z, n: Math.max(0, trees), shrubs: Math.max(0, shrubs), r, m: g.m, veg: g.veg, region: g.region, nearWater, seed: Math.floor(rnd() * 1e9) });
+		if (trees > 0) placed.push({ x, z, m: g.m, veg: g.veg });
 	};
-	blobs.count = 0;
-	const tree = (x, z, nearWater, forest = false, bankSide = false) => {
-		if ((forest ? counts.forest >= maxForest : counts.bank >= maxTrees) || onLake(x, z)) return;
-		const { veg, m } = woody(x, z);
-		const region = regionAt(x, z);
-		// Groves: a low-frequency noise gates where trees gather; right by the water they always may.
-		// Foothill savanna is open: single trees scattered over the grass, sparser and ungrouped.
-		const grove = fbm(x * 0.35 + 3, z * 0.35, 3);
-		const savanna = region === "foothill" && !nearWater && !bankSide;
-		const gate = nearWater || savanna ? 1 : smoothstep(0.38, 0.58, grove);
-		if (veg < 0.05 || rnd() > Math.min(1, veg * (savanna ? 0.7 : 1.7)) * gate) {
-			counts.rejected++;
-			return;
-		}
-		// Southern hills carry chaparral and sage scrub, with few trees.
-		if (region === "socal" && !nearWater && rnd() < (bankSide ? 0.4 : 0.8)) {
-			const n = 2 + Math.floor(rnd() * 3);
-			for (let k = 0; k < n; k++) shrub(x + (rnd() - 0.5) * 1.4, z + (rnd() - 0.5) * 1.4, rnd() < 0.6 ? "chaparral" : "sage");
-			counts.rejected++;
-			return;
-		}
-		const y = router.surface(x, z);
-		const name = pickSpecies(region, m, nearWater, bankSide);
-		const sp = SPECIES[name];
-		if (sp.mesh === "willow" && used.willow >= maxTrees) return;
-		// Mostly young trees with the odd big one, so a stand never reads as identical copies.
-		const r0 = rnd();
-		const sc = lerp(sp.sc, r0 * r0);
-		e.set((rnd() - 0.5) * 0.12, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.12);
-		q.setFromEuler(e);
-		const w = lerp(sp.w, rnd());
-		s.set(sc * w, sc * lerp(sp.h, rnd()), sc * w * (0.85 + rnd() * 0.3));
-		m4.compose(v.set(x, y - 0.04, z), q, s);
-		const mesh = meshOf[sp.mesh];
-		mesh.setMatrixAt(used[sp.mesh], m4);
-		// Small brightness variation per tree on the species' crown colour.
-		mesh.setColorAt(used[sp.mesh], crownTint(sp.mesh, sp.crown, 0.85 + rnd() * 0.3));
-		used[sp.mesh]++;
-		counts[sp.mesh === "conifer" ? "pine" : "broad"]++;
-		counts.species[name] = (counts.species[name] ?? 0) + 1;
-		counts[forest ? "forest" : "bank"]++;
-		blob(x, y, z, sc * (sp.mesh === "conifer" ? 1.1 : 1.3));
-		placed.push({ x, z, m, veg });
-	};
-	function smoothstep(a, b, x) {
-		const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-		return t * t * (3 - 2 * t);
-	}
 
-	// Nearest the dams first, so every river gets its trees before the budget runs out.
-	const bank = outflow.bankPoints(high ? 0.7 : 1.2).sort((a, b) => a.along - b.along);
-	function shrub(x, z, kind = "brush") {
-		if (counts.shrub >= maxShrubs || onLake(x, z)) return;
-		const { veg } = woody(x, z);
-		if (veg < 0.05) return;
-		const y = router.surface(x, z);
-		const sp = SHRUBS[kind];
-		const sc = lerp(sp.sc, rnd());
-		e.set(0, rnd() * Math.PI * 2, 0);
-		q.setFromEuler(e);
-		m4.compose(v.set(x, y - 0.12 * sc, z), q, s.set(sc * (1.2 + rnd() * 0.6), sc * (0.55 + rnd() * 0.3), sc * (1.2 + rnd() * 0.6)));
-		shrubs.setMatrixAt(counts.shrub, m4);
-		shrubs.setColorAt(counts.shrub, crownTint("shrub", sp.crown, 0.85 + rnd() * 0.3));
-		counts.shrub++;
-		counts.species[kind] = (counts.species[kind] ?? 0) + 1;
-	}
-	for (const p of bank) {
+	// River banks, nearest the dams first, so every river gets its trees before the budget runs out.
+	for (const p of outflow.bankPoints(high ? 0.8 : 1.2).sort((a, b) => a.along - b.along)) {
 		for (const side of [ -1, 1 ]) {
 			// Gaps: stretches of each bank (different on the two sides) carry no trees at all,
 			// others are thick; the count per step varies so nothing lines up in rows.
-			const cover = fbm(p.x * 0.09 + side * 13.7, p.z * 0.09 - side * 5.3, 3);
-			if (cover < 0.4) {
-				if (rnd() < 0.5) shrub(p.x + p.sx * p.half * (1.1 + rnd()) * side, p.z + p.sz * p.half * (1.1 + rnd()) * side);
+			const cover = fbm(p.x * 0.14 + side * 13.7, p.z * 0.14 - side * 5.3, 3);
+			// Squared distribution: most trees stand right at the water's edge.
+			const t = rnd();
+			const off = p.half * (0.66 + t * t * 0.7) + 0.05 + t * 0.4;
+			const along = (rnd() - 0.5) * 0.8;
+			const x = p.x + p.sx * off * side + p.sz * along;
+			const z = p.z + p.sz * off * side - p.sx * along;
+			if (cover < 0.32 || openGround(x, z) === null) continue;
+			const g = groundOf(x, z);
+			// The river waters its own banks, so they carry trees even across bare valley ground.
+			if (g.corridor) g.veg = Math.max(g.veg, 0.3);
+			if (g.veg < 0.05 || g.m < 5) {
+				counts.rejected++;
 				continue;
 			}
-			const n = Math.round((high ? 7 : 3) * smoothstep(0.4, 0.75, cover) * (0.4 + rnd() * 0.9));
-			for (let k = 0; k < n; k++) {
-				// Squared distribution: most trees stand right at the water's edge.
-				const t = rnd();
-				const off = p.half * (1.02 + t * t * 3.2) + 0.15 + rnd() * 0.3;
-				const along = (rnd() - 0.5) * 2.4;
-				tree(p.x + p.sx * off * side + p.sz * along, p.z + p.sz * off * side - p.sx * along, t < 0.35, false, true);
-			}
-			for (let k = 0; k < (high ? 2 : 1); k++) {
-				const off = p.half * (1.0 + rnd() * 2.4) + 0.1;
-				const along = (rnd() - 0.5) * 2;
-				const sx = p.x + p.sx * off * side + p.sz * along;
-				const sz = p.z + p.sz * off * side - p.sx * along;
-				shrub(sx, sz, regionAt(sx, sz) === "socal" ? (rnd() < 0.5 ? "chaparral" : "sage") : "brush");
-			}
-			if (rnd() < 0.4 && counts.rock < maxRocks) {
-				const off = p.half * (0.95 + rnd() * 0.25);
-				const x = p.x + p.sx * off * side;
-				const z = p.z + p.sz * off * side;
-				if (onLake(x, z)) continue;
-				const y = router.surface(x, z);
-				const sc = 0.45 + rnd() * 0.6;
-				e.set(rnd(), rnd() * 6, rnd());
-				q.setFromEuler(e);
-				m4.compose(v.set(x, y - 0.05, z), q, s.set(sc, sc * 0.6, sc));
-				rocks.setMatrixAt(counts.rock, m4);
-				rocks.setColorAt(counts.rock, c.setHSL(0.08, 0.06, 0.3 + rnd() * 0.14));
-				counts.rock++;
+			g.region = regionAt(x, z);
+			const thick = smoothstep(0.3, 0.6, cover) * (0.35 + rnd() * 0.9);
+			const southern = g.region === "socal";
+			grove("bank", x, z, Math.round((high ? 14 : 2.5) * thick * (southern ? 0.45 : 1)), 0.3 + 0.35 * rnd(), g, t < 0.6, Math.round((high ? 3 : 1) * rnd() * (southern ? 2 : 1)));
+			if (rnd() < 0.3 && plan.rock < maxRocks) {
+				const o = p.half * (0.7 + rnd() * 0.15) * side;
+				const [ rx, rz ] = [ p.x + p.sx * o, p.z + p.sz * o ];
+				if (basins.surfaceAt(rx, rz)?.zone !== "bowl") {
+					cellAt(rx, rz).rocks.push([ rx, rz ]);
+					plan.rock++;
+				}
 			}
 		}
 	}
-	// Forest and woodland on the hills around each reservoir (where people fly in), in groves,
-	// as dense as the ground is wooded. Biggest reservoirs first.
+	// Forest and woodland on the hills around each reservoir (where people fly in), in groves: thick
+	// near the lake, on north-facing slopes and in hollows, thin on dry open ground, and only as far
+	// as the ground is wooded. Mountain forest is densest, foothill savanna open, southern scrub
+	// mostly shrubs; bigger basins cover more ground.
+	const WEIGHT = { sierra: 1.6, foothill: 0.9, socal: 0.6 };
+	const share = (b) => WEIGHT[regionOf(b.r)] * Math.sqrt(b.Lu * 1.35 + 5);
 	const byCap = [ ...basins.basins ].sort((a, b) => b.r.capacity - a.r.capacity);
-	// Mountain forest is densest, foothill savanna open, southern scrub mostly shrubs; bigger
-	// basins cover more ground.
-	const WEIGHT = { sierra: 1.7, foothill: 0.8, socal: 0.6 };
-	const share = (b) => WEIGHT[regionOf(b.r)] * Math.sqrt(b.Lu * 1.8 + 14);
 	const totalShare = byCap.reduce((a, b) => a + share(b), 0);
 	for (const b of byCap) {
-		const perBasin = Math.ceil(maxForest * share(b) / totalShare);
-		const R = b.Lu * 1.8 + 14;
-		let placedHere = 0;
-		for (let tries = 0; tries < perBasin * 6 && placedHere < perBasin; tries++) {
+		const region = regionOf(b.r);
+		const quota = Math.ceil(maxForest * share(b) / totalShare);
+		const R = b.Lu * 1.35 + 5;
+		const start = plan.forest;
+		const [ cx, cz ] = b.toWorld(b.dam.u * 0.35, 0);
+		for (let tries = 0; tries < quota * 1.5 && plan.forest - start < quota; tries++) {
 			const a = rnd() * Math.PI * 2;
-			const d = Math.sqrt(rnd()) * R;
-			const [ cx, cz ] = b.toWorld(b.dam.u * 0.2, 0);
+			const d = Math.pow(rnd(), 0.62) * R;
 			const x = cx + Math.cos(a) * d;
 			const z = cz + Math.sin(a) * d;
-			const before = counts.forest;
-			if (fbm(x * 0.12 + 40, z * 0.12, 3) < 0.47) continue;
-			tree(x, z, false, true);
-			if (counts.forest > before) placedHere++;
+			// Groves gather where a slow noise says so; savanna is open, single trees and small stands.
+			const gather = region === "foothill" ? 0.7 : smoothstep(0.32, 0.52, fbm(x * 0.2 + 3, z * 0.2, 3));
+			if (gather < rnd() * 0.9 || openGround(x, z) === null) continue;
+			const g = groundOf(x, z);
+			g.region = region;
+			const likely = Math.min(1, g.veg * 1.6) * (0.4 + 0.8 * g.moist);
+			if (g.veg < 0.05 || rnd() > likely) {
+				counts.rejected++;
+				continue;
+			}
+			const thick = gather * (0.4 + 0.6 * g.moist) * (0.5 + 0.7 * rnd());
+			if (region === "socal") grove("forest", x, z, rnd() < 0.3 ? 1 + Math.round(3 * thick) : 0, 0.7, g, false, high ? 5 : 1);
+			else grove("forest", x, z, high ? 1 + Math.round((region === "foothill" ? 5 : 17) * thick) : 1, region === "foothill" ? 0.9 : 0.45 + 0.6 * thick, g, false, high && rnd() < 0.4 ? 2 : 0);
 		}
 	}
-	pines.count = used.conifer;
-	broads.count = used.broad;
-	oaks.count = used.oak;
-	willows.count = used.willow;
-	rocks.count = counts.rock;
-	shrubs.count = counts.shrub;
-	for (const m of [ pines, broads, rocks, blobs, shrubs, oaks, willows ]) {
-		m.instanceMatrix.needsUpdate = true;
-		if (m.instanceColor) m.instanceColor.needsUpdate = true;
+
+	// ---- One cell's instances
+	const heightAt = (x, z, h) => drawnGround?.(x, z) ?? h;
+	function build(cell) {
+		const at = randomFrom((cell.i * 7919 + cell.j) * 131 + 17);
+		const put = {};
+		const add = (kind, colour) => {
+			put[kind] ??= { m: [], c: [] };
+			put[kind].m.push(...m4.elements);
+			if (colour) put[kind].c.push(colour.r, colour.g, colour.b);
+		};
+		for (const g of cell.groves) {
+			const r = randomFrom(g.seed);
+			for (let k = 0; k < g.n + g.shrubs; k++) {
+				// Thickest in the middle of the grove, straggling at its edge.
+				const a = r() * Math.PI * 2;
+				const d = g.r * (k ? Math.pow(r(), 0.7) * (0.6 + 0.9 * r()) : 0);
+				const x = g.x + Math.cos(a) * d;
+				const z = g.z + Math.sin(a) * d;
+				const h = openGround(x, z);
+				if (h === null) continue;
+				const y = heightAt(x, z, h);
+				const jit = 0.8 + r() * 0.4;
+				if (k >= g.n) {
+					const name = g.region === "socal" ? (r() < 0.6 ? "chaparral" : "sage") : "brush";
+					const sc = lerp(SHRUBS[name].sc, r()) * size * 1.3;
+					e.set(0, r() * Math.PI * 2, 0);
+					m4.compose(v.set(x, y - 0.12 * sc, z), q.setFromEuler(e), s.set(sc * (1.2 + r() * 0.6), sc * (0.55 + r() * 0.3), sc * (1.2 + r() * 0.6)));
+					add("broad", crownTint("shrub", SHRUBS[name].crown, jit));
+					counts.shrub++;
+					counts.species[name] = (counts.species[name] ?? 0) + 1;
+					continue;
+				}
+				const name = pickSpecies(r(), g.region, g.m, g.nearWater, g.kind === "bank");
+				const sp = SPECIES[name];
+				// Mostly young trees with the odd big one, so a stand never reads as identical copies.
+				const r0 = r();
+				const sc = lerp(sp.sc, r0 * r0) * size * (0.75 + 0.5 * r());
+				e.set((r() - 0.5) * 0.12, r() * Math.PI * 2, (r() - 0.5) * 0.12);
+				const w = lerp(sp.w, r());
+				m4.compose(v.set(x, y - 0.04 * sc, z), q.setFromEuler(e), s.set(sc * w, sc * lerp(sp.h, r()), sc * w * (0.85 + r() * 0.3)));
+				add(sp.mesh, crownTint(sp.mesh, sp.crown, jit));
+				counts[sp.mesh === "conifer" ? "pine" : "broad"]++;
+				counts.species[name] = (counts.species[name] ?? 0) + 1;
+				counts[g.kind]++;
+				if (!high) {
+					const br = sc * (sp.mesh === "conifer" ? 1.1 : 1.3);
+					m4.compose(v.set(x, y + 0.02, z), q.identity(), s.set(br, 1, br));
+					add("blob");
+				}
+			}
+		}
+		for (const [ x, z ] of cell.rocks) {
+			const y = heightAt(x, z, router.surface(x, z));
+			const sc = (0.4 + at() * at() * 0.9) * size * 1.4;
+			e.set(at(), at() * 6, at());
+			m4.compose(v.set(x, y - 0.05 * sc, z), q.setFromEuler(e), s.set(sc, sc * 0.6, sc));
+			add("rock", c.setHSL(0.08, 0.08, 0.16 + at() * 0.12));
+			counts.rock++;
+		}
+		cell.group = new THREE.Group();
+		cell.meshes = Object.entries(put).map(([ kind, { m, c: col } ]) => {
+			const { geom, mat } = kinds[kind];
+			// The same buffers with this cell's own bounds, so the view culls it.
+			const own = new THREE.BufferGeometry();
+			for (const name of Object.keys(geom.attributes)) own.setAttribute(name, geom.attributes[name]);
+			if (geom.index) own.setIndex(geom.index);
+			let plain = null;
+			if (kinds[kind].plain) {
+				plain = new THREE.BufferGeometry();
+				for (const name of Object.keys(kinds[kind].plain.attributes)) plain.setAttribute(name, kinds[kind].plain.attributes[name]);
+			}
+			const mesh = new THREE.InstancedMesh(own, mat, m.length / 16);
+			mesh.instanceMatrix.array.set(m);
+			if (col.length) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(col), 3);
+			let lo = Infinity;
+			let hi = -Infinity;
+			for (let k = 13; k < m.length; k += 16) {
+				lo = Math.min(lo, m[k]);
+				hi = Math.max(hi, m[k]);
+			}
+			own.boundingSphere = new THREE.Sphere(new THREE.Vector3(cell.x, (lo + hi) / 2, cell.z), Math.hypot(CELL * 0.75 + 1.5, (hi - lo) / 2 + 1));
+			if (plain) plain.boundingSphere = own.boundingSphere;
+			mesh.userData = { near: own, plain: plain ?? own };
+			mesh.castShadow = high && kind !== "blob";
+			mesh.receiveShadow = kind !== "blob";
+			mesh.renderOrder = kind === "blob" ? 1 : 0;
+			mesh.name = `trees-${kind}`;
+			return mesh;
+		});
+		if (cell.meshes.length) cell.group.add(...cell.meshes);
+		cell.group.visible = false;
+		cell.groves = cell.rocks = null;
+		group.add(cell.group);
 	}
 	const group = new THREE.Group();
-	group.add(blobs, pines, broads, rocks, shrubs, oaks, willows);
 	group.name = "riparian";
+	const list = [ ...cells.values() ];
+	const pending = [ ...list ];
+	const idle = window.requestIdleCallback ?? ((fn) => setTimeout(() => {
+		const t0 = performance.now();
+		fn({ timeRemaining: () => 8 - (performance.now() - t0) });
+	}, 50));
+	const work = (deadline) => {
+		while (pending.length && deadline.timeRemaining() > 3) {
+			const cell = pending.shift();
+			if (!cell.group) build(cell);
+		}
+		if (pending.length) idle(work);
+	};
+	idle(work);
 	return {
 		group,
-		// Skip the whole set when the camera is too high for any tree to be drawn.
-		setUnsquash(v) {
-			unsquash.value = v;
+		setUnsquash(value) {
+			unsquash.value = value;
 		},
+		// Draw the cells near the camera; skip the whole set when it is too high for any tree.
 		update(camera, groundBelow) {
 			group.visible = camera.position.y - groundBelow < FADE_FAR;
+			if (!group.visible) return;
+			const p = camera.position;
+			let budget = 2;
+			for (const cell of list) {
+				const d = Math.hypot(cell.x - p.x, p.y - groundBelow, cell.z - p.z) - CELL * 0.7;
+				const near = d < FADE_FAR;
+				if (near && !cell.group && budget-- > 0) build(cell);
+				if (!cell.group) continue;
+				cell.group.visible = near;
+				if (!near) continue;
+				for (const mesh of cell.meshes) {
+					mesh.geometry = d < PLAIN ? mesh.userData.near : mesh.userData.plain;
+					if (high && mesh.name !== "trees-blob") mesh.castShadow = d < SHADE;
+				}
+			}
 		},
 		counts,
+		// For tests: place every tree still waiting, so the counts are complete.
+		finish() {
+			for (const cell of pending.splice(0)) if (!cell.group) build(cell);
+			return this;
+		},
 		fade: [ FADE_NEAR, FADE_FAR ],
-		// Where the trees stand (for deer at the forest edge).
+		// Where the groves stand (for deer at the forest edge).
 		trees: () => placed,
-		// For tests: lowest vegetation value under any placed tree.
+		// For tests: lowest vegetation value under any grove.
 		minVegetation: () => placed.reduce((a, p) => Math.min(a, p.veg), 1),
 	};
 }

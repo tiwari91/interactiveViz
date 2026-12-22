@@ -15,8 +15,8 @@ import { fbm, hash2 } from "./world.js";
 import { vegetation } from "./terrain.js";
 import { regionOf } from "./regions.js";
 
-const FADE_NEAR = 70;
-const FADE_FAR = 125;
+// Trees shrink to nothing between these distances (nearer on Low quality).
+const FADE = { high: [ 70, 125 ], low: [ 42, 80 ] };
 const PLAIN = 26; // beyond this distance a cell's trees use their plain, few-sided shapes
 const SHADE = 30; // and beyond this one they cast no shadow
 
@@ -182,10 +182,10 @@ const SHRUBS = {
 	brush: { crown: 0x5f7038, sc: [ 0.22, 0.42 ] },
 };
 
-// Instances shrink to nothing between FADE_NEAR and FADE_FAR from the camera.
+// Instances shrink to nothing between `near` and `far` from the camera.
 // Trees keep their shape when the land's vertical scale changes with zoom (view3d).
 const unsquash = { value: 1 };
-function fadeByDistance(mat) {
+function fadeByDistance(mat, near, far) {
 	mat.onBeforeCompile = (sh) => {
 		sh.uniforms.uUnsquash = unsquash;
 		sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform float uUnsquash;").replace("#include <begin_vertex>", `#include <begin_vertex>
@@ -194,7 +194,7 @@ function fadeByDistance(mat) {
 		vec3 base = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 		float d = distance(base, cameraPosition);
 		float size = mix(0.3, 1.0, smoothstep(1.0, 9.0, d)) * (1.0 + 1.7 * smoothstep(24.0, 150.0, d));
-		transformed *= size * (1.0 - smoothstep(${FADE_NEAR.toFixed(1)}, ${FADE_FAR.toFixed(1)}, d));
+		transformed *= size * (1.0 - smoothstep(${near.toFixed(1)}, ${far.toFixed(1)}, d));
 	}`);
 	};
 	return mat;
@@ -216,6 +216,7 @@ const SIZE = 0.19; // world size of a tree against its mesh
 
 export function createRiparian(THREE, outflow, router, basins, world, quality, drawnGround = null) {
 	const high = quality === "high";
+	const [ FADE_NEAR, FADE_FAR ] = high ? FADE.high : FADE.low;
 	// World units across one cell of trees: bigger on Low, which has few trees but feels every draw.
 	const CELL = high ? 28 : 90;
 	const maxTrees = high ? 24000 : 2200;
@@ -226,8 +227,8 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 	const size = high ? SIZE : SIZE * 1.6;
 	const rnd = randomFrom(11);
 
-	const treeMat = fadeByDistance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }));
-	const rockMat = fadeByDistance(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }));
+	const treeMat = fadeByDistance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), FADE_NEAR, FADE_FAR);
+	const rockMat = fadeByDistance(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), FADE_NEAR, FADE_FAR);
 	const broadGeom = broadleaf(THREE, 0);
 	const broadPlain = plainCrown(THREE, 0x4d6a34, 0.64, 0.42, 0.42);
 	const rock = jitter(new THREE.DodecahedronGeometry(0.28, 0), 0.36, 71);
@@ -247,7 +248,7 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 	})();
 	const blobGeom = new THREE.PlaneGeometry(1, 1);
 	blobGeom.rotateX(-Math.PI / 2);
-	const blobMat = fadeByDistance(new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+	const blobMat = fadeByDistance(new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), FADE_NEAR, FADE_FAR);
 	// Low shrubs: the broadleaf clump, squashed and small.
 	const kinds = {
 		conifer: { geom: conifer(THREE), plain: plainConifer(THREE), mat: treeMat },
@@ -482,7 +483,8 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 					continue;
 				}
 				const name = pickSpecies(r(), g.region, g.m, g.nearWater, g.kind === "bank");
-				const sp = SPECIES[name];
+				// Low quality draws every broadleaf tree with one mesh, for fewer draw calls.
+				const sp = high || SPECIES[name].mesh === "conifer" ? SPECIES[name] : { ...SPECIES[name], mesh: "broad" };
 				// Mostly young trees with the odd big one, so a stand never reads as identical copies.
 				const r0 = r();
 				const sc = lerp(sp.sc, r0 * r0) * size * (0.75 + 0.5 * r());

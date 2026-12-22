@@ -685,6 +685,36 @@ async function droughtChecks(page) {
 		return { stops: boxes.length, hits: boxes.filter((b) => names.some((n) => ov(b, n))).length };
 	});
 	check("Drought path: date labels keep clear of the lake names", clash.stops > 0 && clash.hits === 0, `${clash.stops} stop labels, ${clash.hits} overlapping`);
+	// The date label follows the timeline (the latest March / September reading, gone once that is half
+	// a year old), and never waits at the edge of a view that has flown in somewhere else.
+	const dateLabel = () => page.evaluate(() => {
+		const vis = [ ...document.querySelectorAll(".dpath-stop.on:not(.dot-only) .dpath-text") ].filter((e) => getComputedStyle(e).visibility !== "hidden" && e.getBoundingClientRect().width);
+		const ui = [ ...document.querySelectorAll(".controls-3d .chip, .detail-card, .stage-btn, .mode-switch") ].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+		const ov = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+		return { texts: vis.map((e) => e.textContent), under: vis.filter((e) => ui.some((r) => ov(e.getBoundingClientRect(), r))).length };
+	});
+	await vis("2014-10");
+	const l14 = await dateLabel();
+	await vis("2015-10");
+	const l15 = await dateLabel();
+	await vis("2017-04");
+	const l17 = await dateLabel();
+	const fresh = (t, now) => {
+		const [ m, y ] = t.split(" ");
+		const k = [ "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" ].indexOf(m) + 12 * y;
+		return now - k >= 0 && now - k < 6;
+	};
+	check("Drought path: the date label follows the timeline, never half a year behind it", l14.texts[0]?.startsWith("Sep 2014") && l15.texts[0]?.startsWith("Sep 2015") && l17.texts.every((t) => fresh(t, 2017 * 12 + 3)), `Oct 2014 "${l14.texts}", Oct 2015 "${l15.texts}", Apr 2017 "${l17.texts}"`);
+	const flown = [];
+	for (const id of [ "ORO", "FOL" ]) {
+		await setState(page, { selected: id, dateIndex: await monthIndex(page, "2014-09") });
+		await waitStill(page, 600);
+		flown.push({ id, ...(await dateLabel()) });
+	}
+	check("Drought path: flown in elsewhere, no date label sits over or under the toolbar", flown.every((f) => f.under === 0 && f.texts.length === 0), JSON.stringify(flown));
+	await setState(page, { selected: null });
+	await page.evaluate(() => window.droughtViz.views["3d"].resetView());
+	await waitStill(page, 300);
 	await page.evaluate(() => document.querySelector("[data-layer-toggle=\"path\"]").click());
 	await page.waitForTimeout(1500);
 	const poff = await debug3d(page, "c.droughtPaths()");

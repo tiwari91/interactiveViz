@@ -7,7 +7,7 @@
 //  - the dated drought path: a dashed ink line drawing itself from stop to stop, each stop the
 //    driest large reservoir of a March or September, with a date label.
 // Under reduced motion nothing animates: fronts and the path change in one step, no dust, no flares.
-import { frontAt, flaresAt, recordLows, droughtPaths, pathProgress, stopLabel, shortName } from "../drought.js";
+import { frontAt, flaresAt, recordLows, droughtPaths, pathProgress, stopLabel, stopReading, shortName } from "../drought.js";
 
 const N = 128; // field texels across the 1000-unit world
 const FRONT_MS = 1600;
@@ -62,7 +62,7 @@ const PATH_FRAG = `
 		gl_FragColor = vec4(uColor, uA);
 	}`;
 
-export function createDroughtFx(THREE, { data, basins, world, container, labels, groundLocal, vScale, terrain, shared, quality, reduced, layer }) {
+export function createDroughtFx(THREE, { data, basins, world, container, labels, groundLocal, vScale, terrain, shared, quality, reduced, layer, uiBoxes = () => [] }) {
 	const bIdx = new Map(basins.basins.map((b, k) => [ b.r.id, k ]));
 	const nB = basins.basins.length;
 	// ---------- Dry and refill fronts ----------
@@ -432,6 +432,7 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 		let names = null;
 		const taken = [];
 		const dimNow = new Set();
+		const ui = uiBoxes();
 		for (const p of paths) {
 			const on = layer.path && targetI >= p.from && targetI <= p.to;
 			p.alpha += ((on ? 1 : 0) - p.alpha) * (reduced() ? 1 : k);
@@ -454,14 +455,22 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 				v.set(b.cx, (b.levelFor(0.3) + 1) * vScale(), b.cz).project(camera);
 				const x = (v.x + 1) / 2 * cw;
 				const y = (1 - v.y) / 2 * ch;
-				el.style.visibility = v.z > 1 ? "hidden" : "";
+				// A stop that is off screen shows nothing: its label must not wait at the edge of a view
+				// that has flown in somewhere else.
+				const off = v.z > 1 || x < 0 || y < 0 || x > cw || y > ch;
+				el.style.visibility = off ? "hidden" : "";
 				el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-				// Only the newest stop keeps its date label; earlier stops stay as dots so they do not crowd the lake names.
+				// Only the newest stop keeps its date label, while its reading is current; earlier stops stay
+				// as dots so they do not crowd the lake names.
 				const latest = j === Math.min(p.stops.length - 1, Math.floor(prog + 1e-6));
-				el.classList.toggle("dot-only", !latest);
-				if (!latest) return;
-				// The date label takes the side that stays clear of the lake names and other stops.
+				const now = latest && !off ? stopReading(s, targetI) : null;
+				el.classList.toggle("dot-only", !now);
+				if (!now) return;
+				// The date label takes the side that stays clear of the lake names, other stops and the buttons.
 				const t = el.lastChild;
+				const text = stopLabel(now);
+				if (t.textContent !== text) t.textContent = text;
+				el.dataset.month = now.month;
 				const tw = t.offsetWidth;
 				const th = t.offsetHeight;
 				if (!names) {
@@ -476,25 +485,27 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 					const box = { left: x + dx, right: x + dx + tw, top: y + dy, bottom: y + dy + th };
 					return [ ...names, ...taken ].filter((n) => box.left < n.right && n.left < box.right && box.top < n.bottom && n.top < box.bottom);
 				};
-				const oob = ([ dx, dy ]) => (x + dx < 6 || x + dx + tw > cw - 6 || y + dy < 44 || y + dy + th > ch - 56) ? 10 : 0;
-				const hits = (sp) => over(sp).length + oob(sp);
-				let best = spots[0];
-				let bh = hits(best);
-				for (const sp of spots.slice(1)) {
-					if (!bh) break;
-					const h2 = hits(sp);
+				const clamp = ([ dx, dy ]) => [ Math.max(6 - x, Math.min(cw - tw - 6 - x, dx)), Math.max(6 - y, Math.min(ch - th - 6 - y, dy)) ];
+				const underUi = ([ dx, dy ]) => ui.some((b) => x + dx < b[2] && x + dx + tw > b[0] && y + dy < b[3] && y + dy + th > b[1]);
+				let best = null;
+				let bh = Infinity;
+				for (const sp of spots.map(clamp)) {
+					if (underUi(sp)) continue;
+					const h2 = over(sp).length;
 					if (h2 < bh) {
 						best = sp;
 						bh = h2;
 					}
+					if (!bh) break;
 				}
-				const clampedDx = Math.max(6 - x, Math.min(cw - tw - 6 - x, best[0]));
-				const clampedDy = Math.max(44 - y, Math.min(ch - th - 56 - y, best[1]));
-				t.style.left = `${clampedDx.toFixed(1)}px`;
-				t.style.top = `${clampedDy.toFixed(1)}px`;
+				// No place clear of the buttons and the card: the dot alone marks the stop.
+				el.classList.toggle("dot-only", !best);
+				if (!best) return;
+				t.style.left = `${best[0].toFixed(1)}px`;
+				t.style.top = `${best[1].toFixed(1)}px`;
 				// A lake name it still cannot clear steps back while the label shows, as under the record-low label.
-				for (const n of over([ clampedDx, clampedDy ])) if (n.el) dimNow.add(n.el);
-				taken.push({ left: x + clampedDx, right: x + clampedDx + tw, top: y + clampedDy, bottom: y + clampedDy + th });
+				for (const n of over(best)) if (n.el) dimNow.add(n.el);
+				taken.push({ left: x + best[0], right: x + best[0] + tw, top: y + best[1], bottom: y + best[1] + th });
 			});
 		}
 		for (const el of dimmed) if (!dimNow.has(el)) el.classList.remove("under-path");

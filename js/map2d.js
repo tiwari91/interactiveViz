@@ -2,7 +2,7 @@
 import { pctAt, flowAt } from "./data.js";
 import { markColor, makeProjection, meander, flowScale, MAJOR_CAPACITY, fmtPct } from "./scales.js";
 import { ensurePatterns } from "./legend.js";
-import { frontAt, droughtPaths, pathProgress, stopLabel } from "./drought.js";
+import { frontAt, droughtPaths, pathProgress, stopLabel, stopReading } from "./drought.js";
 import { moveTarget } from "./roving.js";
 
 const d3 = window.d3;
@@ -271,7 +271,10 @@ export function createMap2D(container, data, store, tooltip, audio) {
 				sg.append("circle").attr("r", 3.5);
 				sg.append("text").attr("x", 7).attr("y", -6);
 				return sg;
-			}).attr("transform", (st) => `translate(${screenPos(st.r.id).join(",")})`).select("text").text((st) => (st === newest ? stopLabel(st) : ""));
+			}).attr("transform", (st) => `translate(${screenPos(st.r.id).join(",")})`).select("text").text((st) => {
+				const now = st === newest ? stopReading(st, dateIndex) : null;
+				return now ? stopLabel(now) : "";
+			});
 		});
 	}
 

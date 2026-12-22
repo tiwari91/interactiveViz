@@ -498,6 +498,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			groundLocal: (x, z) => groundAt(x, z) / vScale,
 			vScale: () => vScale,
 			reduced: () => reducedMotion.matches,
+			uiBoxes: () => uiBoxes(),
 		});
 		land.add(drought.dustPts, drought.pathGroup);
 		const topAt = (x, z, k = vScale) => {
@@ -1058,8 +1059,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 			} else {
 				if (labelsLeft) labelsLeft.update(sc.camera, w, h, null, true);
 				const cr = container.getBoundingClientRect();
-				const avoid = [];
-				for (const el of container.querySelectorAll(".dpath-text, .controls-3d")) {
+				const avoid = [ ...uiBoxes() ];
+				for (const el of container.querySelectorAll(".dpath-text")) {
 					const r = el.getBoundingClientRect();
 					if (r.width > 0 && r.height > 0) avoid.push([ r.left - cr.left - 4, r.top - cr.top - 4, r.right - cr.left + 4, r.bottom - cr.top + 4 ]);
 				}
@@ -1070,6 +1071,21 @@ export function createView3D(container, data, store, tooltip, audio) {
 				lastAudio = now;
 				spatialAudio();
 			}
+		}
+
+		// Boxes [x0, y0, x1, y1] of what lies over the picture (toolbar buttons, detail card, dock):
+		// floating labels keep clear of them. Measured a few times a second, not every frame.
+		let uiCache = [];
+		let uiAt = -Infinity;
+		function uiBoxes() {
+			const now = performance.now();
+			if (now - uiAt < 250) return uiCache;
+			uiAt = now;
+			const cr = container.getBoundingClientRect();
+			uiCache = [ ...stage.querySelectorAll(".controls-3d .chip, .detail-card, .stage-btn, .mode-switch, .stage-hint") ].map((el) => el.getBoundingClientRect())
+				.filter((r) => r.width > 0 && r.height > 0)
+				.map((r) => [ r.left - cr.left - 4, r.top - cr.top - 4, r.right - cr.left + 4, r.bottom - cr.top + 4 ]);
+			return uiCache;
 		}
 
 		const v3 = new THREE.Vector3();

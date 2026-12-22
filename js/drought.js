@@ -74,7 +74,9 @@ export function driestAt(data, i, minCap = PATH_MIN_CAPACITY) {
 
 // The dated path for each drought: the driest large reservoir every March and September of
 // the drought's years (from its label, e.g. "2012–2016"), one stop per run of the same
-// reservoir (and only below 85% of average). It shows from its first stop to the end of the drought emergency.
+// reservoir (and only below 85% of average). It shows from its first stop to the end of the drought
+// emergency. Each stop keeps every March / September reading of its run, so its label can show the
+// latest one instead of the month the run began.
 export function droughtPaths(data) {
 	return data.droughtPeriods.map((p) => {
 		const yrs = (p.label.match(/\d{4}/g) ?? []).map(Number);
@@ -86,14 +88,24 @@ export function droughtPaths(data) {
 				if (i < 0) continue;
 				const d = driestAt(data, i);
 				if (!d || d.oa >= PATH_MAX_OF_AVG) continue;
-				if (stops.length && stops[stops.length - 1].r === d.r) continue;
-				stops.push({ i, r: d.r, oa: d.oa, month: data.months[i] });
+				const reading = { i, r: d.r, oa: d.oa, month: data.months[i] };
+				if (stops.length && stops[stops.length - 1].r === d.r) stops[stops.length - 1].readings.push(reading);
+				else stops.push({ ...reading, readings: [ reading ] });
 			}
 		}
 		if (!stops.length) return null;
 		const end = Math.max(0, data.dates.findIndex((dt) => dt > p.end) - 1);
 		return { label: p.label, stops, from: stops[0].i, to: end < stops[0].i ? data.months.length - 1 : end };
 	}).filter(Boolean);
+}
+
+// The reading a stop's date label shows at month i: its latest March / September up to then, or null
+// once that is half a year old (the next key month found no large reservoir that dry), so a label
+// never quotes a month long past.
+export const READING_MONTHS = 6;
+export function stopReading(stop, i) {
+	const last = stop.readings.filter((x) => x.i <= i).pop();
+	return last && i - last.i < READING_MONTHS ? last : null;
 }
 
 // How much of a path is drawn at a (fractional) month: stop k reached at its month.

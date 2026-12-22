@@ -24,7 +24,7 @@ function palette(THREE) {
 		// (Shasta, Oroville, Folsom), not pale sand, which read as snow from above.
 		mineral: c(0xa68a6a), mineralBand: c(0x8f7558), mineralWet: c(0x5f5040),
 		cliff: c(0x7e7466),
-		neighbour: c(0x948e83),
+		neighbour: c(0x948e83), // scratch colour for land outside California
 	};
 }
 
@@ -79,12 +79,13 @@ function shadeTerrain(P, m, slopeY, lon, lat, nz, inCA, out, outDry) {
 		dry.lerp(P.snow, smoothstep(3300, 3500, m + nz * 200) * smoothstep(0.6, 0.85, slopeY));
 	}
 	if (inCA < 1) {
-		const k = (1 - inCA) * 0.94;
-		// Neighbouring land is a quiet, darker grey so California reads as the figure.
+		// Neighbouring land keeps a hint of its own colours (forest, sage, desert), muted and darker,
+		// so it looks like land in shade and California still reads as the figure.
+		const k = (1 - inCA) * 0.96;
 		for (const col of [ tmp, dry ]) {
 			const lum = col.r * 0.3 + col.g * 0.59 + col.b * 0.11;
-			const g = 0.05 + lum * 0.55;
-			col.lerp(P.neighbour.clone().setRGB(g * 0.97, g * 0.98, g * 1.02), k);
+			const mute = (v, tint) => (0.024 + (lum + (v - lum) * 0.55) * 0.46) * tint;
+			col.lerp(P.neighbour.setRGB(mute(col.r, 1.0), mute(col.g, 0.99), mute(col.b, 1.0)), k);
 		}
 	}
 }
@@ -152,6 +153,7 @@ function material(THREE, uniforms) {
 		shader.uniforms.uFTime = uniforms.uFTime;
 		shader.uniforms.uCloud = uniforms.uCloud;
 		shader.uniforms.uLevels = uniforms.uLevels;
+		shader.uniforms.uClose = uniforms.uClose;
 		shader.vertexShader = shader.vertexShader
 			.replace("#include <common>", "#include <common>\nattribute vec3 colorDry;\nattribute float bare;\nattribute float lake;\nuniform sampler2D uLevels;\nvarying float vAbove;\nuniform float uDry;\nvarying vec3 vWPos;\nvarying vec3 vWN;\nvarying float vBare;\nvarying float vLY;")
 			.replace("#include <color_vertex>", "#include <color_vertex>\n\tvColor.rgb = mix(color.rgb, colorDry, uDry);\n\tvBare = bare;\n\tvAbove = lake < 0.0 ? 9.0 : position.y - texture2D(uLevels, vec2((lake + 0.5) / 64.0, 0.5)).r;")
@@ -178,7 +180,11 @@ uniform float uCloud;
 vec2 gFront;
 float gNear;
 float gRock;
-vec4 gD1;`)
+vec4 gD1;
+uniform float uClose;
+float gClose;
+vec2 gCloseUv;
+vec4 gD0;`)
 			.replace("#include <color_fragment>", `#include <color_fragment>
 	{
 		float dist = length(cameraPosition - vWPos);
@@ -264,6 +270,21 @@ vec4 gD1;`)
 			vec4 d0 = texture2D(uDetail, vWPos.xz * 3.3 + 0.21);
 			ground *= mix(1.0, mix(0.84, 1.12, d0.r) * mix(0.92, 1.05, d0.g), fine);
 		}
+		// Close to a lake (High quality): grass blades and soil on gentle ground, bedded and cracked
+		// rock on steep faces. Rock is mapped along the face and down it, so it never smears.
+		gClose = uClose * (1.0 - smoothstep(20.0, 64.0, dist));
+		if (gClose > 0.0) {
+			vec2 across = normalize(vWN.xz + vec2(1e-4));
+			gCloseUv = mix(vWPos.xz * 1.37 + 0.43, vec2(dot(vWPos.xz, vec2(-across.y, across.x)) * 0.9, vLY * 1.5), step(0.5, gRock));
+			gD0 = texture2D(uDetail, gCloseUv);
+			float tufts = smoothstep(0.08, 0.5, gD0.a) * (1.0 - 0.6 * valley);
+			vec3 grass = ground * mix(1.1, 0.7, tufts) * mix(0.84, 1.16, gD0.r);
+			// Worn soil between the tufts on dry open ground.
+			grass = mix(grass, vec3(0.2, 0.145, 0.09) * mix(0.8, 1.2, gD0.r), smoothstep(0.58, 0.75, gD0.g) * (0.18 + 0.3 * uGold) * veg * (1.0 - conifer));
+			grass = mix(ground * mix(0.86, 1.14, gD0.r), grass, veg);
+			vec3 stone = ground * mix(0.72, 1.26, gD0.r) * (1.0 - 0.5 * smoothstep(0.55, 0.95, gD0.b));
+			ground = mix(ground, mix(grass, stone, smoothstep(0.35, 0.65, gRock)), gClose);
+		}
 		diffuseColor.rgb = mix(c, ground, gNear);
 		// Drifting cloud shadows (High quality, day): soft patches about 10 km across moving with
 		// the wind, more of them in a stormy month. Gone at the state view, where they would only mottle.
@@ -275,8 +296,11 @@ vec4 gD1;`)
 	}
 	// Drought front (view3d drought fields): a sand wash round reservoirs far below their average,
 	// a teal wash round refilling ones; the leading edge glows and shimmers (emissive below).
+	// It is a map mark for the whole state: close to a lake, where the wash would only dye the hills
+	// one flat colour, it fades out and the ground shows its own colours.
 	gFront = vec2(0.0);
-	if (uFrontOn > 0.0) {
+	float frontOn = uFrontOn * smoothstep(75.0, 190.0, length(cameraPosition - vWPos));
+	if (frontOn > 0.0) {
 		vec2 fuv = vWPos.xz / 1000.0 + 0.5;
 		vec4 f = mix(texture2D(uFrontA, fuv), texture2D(uFrontB, fuv), uFrontMix);
 		float ds = f.r * 2.0 - 1.0;
@@ -286,18 +310,18 @@ vec4 gD1;`)
 		float wIn = smoothstep(0.0, 0.35, ws) * f.a * (1.0 - dIn);
 		vec3 base = diffuseColor.rgb;
 		float l = dot(base, vec3(0.3, 0.59, 0.11));
-		diffuseColor.rgb = mix(base, vec3(0.86, 0.55, 0.24) * (0.5 + 0.75 * l), dIn * 0.9 * uFrontOn);
+		diffuseColor.rgb = mix(base, vec3(0.86, 0.55, 0.24) * (0.5 + 0.75 * l), dIn * 0.9 * frontOn);
 		// A fine diagonal map hatch over the dry wash (a survey-sheet mark, not a glow), so it reads
 		// on tan ground too; it shows only at middle zooms (not as stripes close up, nor shimmer far out).
 		float hp = (vWPos.x - vWPos.z) * 0.5;
 		float hw = fwidth(hp);
 		float hatch = smoothstep(0.42 - hw, 0.42 + hw, abs(fract(hp) - 0.5)) * smoothstep(0.015, 0.05, hw) * (1.0 - smoothstep(0.12, 0.3, hw));
-		diffuseColor.rgb *= 1.0 - 0.2 * hatch * dIn * uFrontOn;
-		diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.55, 0.6) * (0.6 + 0.8 * l), wIn * 0.6 * uFrontOn);
+		diffuseColor.rgb *= 1.0 - 0.2 * hatch * dIn * frontOn;
+		diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.55, 0.6) * (0.6 + 0.8 * l), wIn * 0.6 * frontOn);
 		float n = texture2D(uDetail, vWPos.xz * 0.018 + vec2(uFTime * 0.013, 0.0)).g;
 		float shim = 0.65 + 0.35 * sin(uFTime * 2.6 + n * 14.0);
-		gFront.x = (1.0 - smoothstep(0.0, 0.12, abs(ds - 0.02))) * step(0.02, f.g) * (0.45 + 0.55 * f.g) * shim * uFrontOn;
-		gFront.y = (1.0 - smoothstep(0.0, 0.09, abs(ws - 0.02))) * step(0.02, f.a) * (0.45 + 0.55 * f.a) * shim * uFrontOn * (1.0 - dIn);
+		gFront.x = (1.0 - smoothstep(0.0, 0.12, abs(ds - 0.02))) * step(0.02, f.g) * (0.45 + 0.55 * f.g) * shim * frontOn;
+		gFront.y = (1.0 - smoothstep(0.0, 0.09, abs(ws - 0.02))) * step(0.02, f.a) * (0.45 + 0.55 * f.a) * shim * frontOn * (1.0 - dIn);
 	}`)
 			.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
 	totalEmissiveRadiance += gFront.x * vec3(1.0, 0.66, 0.26) * 0.85 + gFront.y * vec3(0.3, 0.78, 0.84) * 0.42;
@@ -318,6 +342,12 @@ vec4 gD1;`)
 		vec4 tx = texture2D(uDetail, uv + vec2(e, 0.0));
 		vec4 tz = texture2D(uDetail, uv + vec2(0.0, e));
 		vec2 g = vec2(tx.r + tx.b * gRock - h0, tz.r + tz.b * gRock - h0) * (5.0 + 6.0 * gRock);
+		if (gClose > 0.0) {
+			float hc = gD0.r - gD0.b * gRock * 0.6;
+			vec4 cx = texture2D(uDetail, gCloseUv + vec2(e, 0.0));
+			vec4 cz = texture2D(uDetail, gCloseUv + vec2(0.0, e));
+			g += (vec2(cx.r - cx.b * gRock * 0.6, cz.r - cz.b * gRock * 0.6) - hc) * (3.0 + 3.0 * gRock) * gClose;
+		}
 		normal = normalize(normal - (viewMatrix * vec4(g.x, 0.0, g.y, 0.0)).xyz * gNear);
 	}`);
 	};
@@ -424,7 +454,7 @@ export function createTerrain(THREE, data, world, basins, quality) {
 	const levels = new THREE.DataTexture(new Float32Array(64 * 4).fill(-99), 64, 1, THREE.RGBAFormat, THREE.FloatType);
 	levels.needsUpdate = true;
 	const uniforms = { uDry: { value: 0.4 }, uDetail: { value: detail }, uNight: { value: 0 }, uGold: { value: 0.5 },
-		uFrontA: { value: null }, uFrontB: { value: null }, uFrontMix: { value: 1 }, uFrontOn: { value: 0 }, uFTime: { value: 0 }, uCloud: { value: 0 }, uLevels: { value: levels } };
+		uFrontA: { value: null }, uFrontB: { value: null }, uFrontMix: { value: 1 }, uFrontOn: { value: 0 }, uFTime: { value: 0 }, uCloud: { value: 0 }, uLevels: { value: levels }, uClose: { value: quality === "high" ? 1 : 0 } };
 	const mat = material(THREE, uniforms);
 	const mesh = new THREE.Mesh(geom, mat);
 	mesh.receiveShadow = true;

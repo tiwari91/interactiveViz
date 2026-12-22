@@ -592,6 +592,40 @@ async function droughtChecks(page) {
 	await page.waitForTimeout(300);
 	const on = await debug3d(page, "c.droughtFront()");
 	check("Layers: the Drought front toggle hides and shows the front and its dust", off.on === 0 && off.dust === 0 && on.on === 1, `off ${off.on}/${off.dust}, on ${on.on}`);
+	// Close to a refilling lake the teal wash used to dye all the land (Shasta, Apr 2017).
+	{
+		const picture = () => page.evaluate(() => {
+			const c = window.droughtViz.views["3d"].debug();
+			const gl = c.sc.renderer.getContext();
+			const [ w, h ] = [ gl.drawingBufferWidth, gl.drawingBufferHeight ];
+			const px = new Uint8Array(w * h * 4);
+			c.sc.renderer.render(c.sc.scene, c.sc.camera);
+			gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+			const sum = [ 0, 0, 0 ];
+			for (let i = 0; i < px.length; i += 16) for (let k = 0; k < 3; k++) sum[k] += px[i + k];
+			return sum.map((v) => v / (px.length / 16));
+		});
+		const toggled = async () => {
+			const a = await picture();
+			await page.evaluate(() => document.querySelector("[data-layer-toggle=\"front\"]").click());
+			await page.waitForTimeout(400);
+			const b = await picture();
+			await page.evaluate(() => document.querySelector("[data-layer-toggle=\"front\"]").click());
+			await page.waitForTimeout(400);
+			return Math.max(...a.map((v, k) => Math.abs(v - b[k])));
+		};
+		await setState(page, { selected: null, dateIndex: await monthIndex(page, "2017-04") });
+		await page.waitForTimeout(2500);
+		const wide = await toggled();
+		await setState(page, { selected: "SHA" });
+		await page.waitForFunction(() => !window.droughtViz.views["3d"].debug().moving(), null, { timeout: 20000, polling: 200 }).catch(() => {});
+		await page.waitForTimeout(500);
+		const close = await toggled();
+		check("Drought front: it colours the wide view and fades out close to a lake (Shasta is not teal)", wide > 1 && close < 1.5, `picture changes by ${wide.toFixed(1)} at the state view, ${close.toFixed(1)} at Shasta (of 255)`);
+		await setState(page, { selected: null });
+		await page.evaluate(() => window.droughtViz.views["3d"].resetView());
+		await page.waitForTimeout(2500);
+	}
 	{
 		await setState(page, { mode: "2d", dateIndex: await monthIndex(page, "2015-09") });
 		await page.waitForTimeout(1500);

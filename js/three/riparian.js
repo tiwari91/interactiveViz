@@ -15,10 +15,10 @@ import { fbm, hash2 } from "./world.js";
 import { vegetation } from "./terrain.js";
 import { regionOf } from "./regions.js";
 
-const FADE_NEAR = 85;
-const FADE_FAR = 155;
-const PLAIN = 48; // beyond this distance a cell's trees use their plain, few-sided shapes
-const SHADE = 48; // and beyond this one they cast no shadow
+const FADE_NEAR = 70;
+const FADE_FAR = 125;
+const PLAIN = 26; // beyond this distance a cell's trees use their plain, few-sided shapes
+const SHADE = 30; // and beyond this one they cast no shadow
 
 // Merge non-indexed geometries, colouring each part (darker toward its own base).
 function merge(THREE, parts) {
@@ -212,11 +212,12 @@ const randomFrom = (seed0) => {
 		return seed / 2147483647;
 	};
 };
-const CELL = 26; // world units across one cell of trees
 const SIZE = 0.19; // world size of a tree against its mesh
 
 export function createRiparian(THREE, outflow, router, basins, world, quality, drawnGround = null) {
 	const high = quality === "high";
+	// World units across one cell of trees: bigger on Low, which has few trees but feels every draw.
+	const CELL = high ? 28 : 90;
 	const maxTrees = high ? 24000 : 2200;
 	const maxForest = high ? 38000 : 1600;
 	const maxShrubs = high ? 16000 : 1200;

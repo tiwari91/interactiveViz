@@ -25,7 +25,7 @@ export const LAYERS = [
 	{ id: "terrain", name: "Terrain (3D)" },
 	{ id: "reservoirs", name: "Reservoir levels" },
 	{ id: "rivers", name: "Rivers & outflows" },
-	{ id: "forest", name: "Riverside trees" },
+	{ id: "forest", name: "Trees" },
 	{ id: "dams", name: "Dams & spillways" },
 	{ id: "snow", name: "Snowpack" },
 	{ id: "front", name: "Drought front" },
@@ -43,7 +43,7 @@ export function createLayers(el, view3d, store) {
 					${l.opacity ? `<input type="range" class="layer-opacity" min="0" max="100" value="100" aria-label="${l.name} opacity"><span class="layer-val num">100%</span>` : ""}
 				</li>`).join("")}
 		</ul>
-		<p class="layer-note">Layers apply to the 3D view.</p>`;
+		<p class="layer-note">Layers apply to the 3D view. The drought front shows from afar and fades out close to a lake.</p>`;
 	el.querySelectorAll("[data-layer-toggle]").forEach((cb) => cb.addEventListener("change", () => {
 		view3d.setLayer(cb.dataset.layerToggle, cb.checked);
 		cb.closest(".layer-row").classList.toggle("off", !cb.checked);

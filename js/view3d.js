@@ -281,6 +281,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			dams.foam.apply(state.foam);
 			outflow.apply(state.outlet, state.spill);
 			outflow.setLevels(state.levels);
+			terrain.setLevels(state.levels);
 			terrain.setDryness(state.dryness);
 			terrain.setGold(state.gold);
 			outflow.setGold(state.gold);
@@ -904,6 +905,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			const dt = Math.min(0.1, (now - last) / 1000);
 			last = now;
 			if (!reducedMotion.matches) shared.uTime.value = now / 1000;
+			shared.uPixel.value = 2 * Math.tan(sc.camera.fov * Math.PI / 360) / sc.renderer.domElement.height;
 
 			if (replayFn) {
 				// A frame's timestamp can predate replayStart by a few ms; never go below month 0.

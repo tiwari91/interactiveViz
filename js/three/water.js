@@ -1,6 +1,7 @@
 // Water surfaces: one instanced mesh for every reservoir lake and a large ocean
-// plane. Shared shader: layered ripples, Fresnel sky reflection, sun glint,
-// depth tint, and a faint pull toward each reservoir's "% full" colour.
+// plane. Shared shader: layered ripples, Fresnel sky reflection and sun glint; lakes add
+// colour by depth, bank reflections, a lapping edge, and from afar a faint pull toward each
+// reservoir's "% full" colour.
 import { SEA_Y } from "./world.js";
 
 const VERT = `
@@ -65,6 +66,7 @@ const FRAG = `
 	uniform float uRows;
 	uniform float uBedScale;
 	uniform float uHigh;
+	uniform float uPixel; // world units across one pixel, one unit from the camera
 	varying vec2 vArch;
 	uniform vec3 uSand;
 	uniform vec3 uFoamCol;
@@ -90,6 +92,85 @@ const FRAG = `
 		return vec3(dir * cos(ph) * freq * amp, sin(ph) * amp) * lod;
 	}
 
+	// A band of fine ripples: the slope of smooth noise, drifting with the wind. It fades out
+	// before a ripple gets smaller than a couple of pixels, so it never shimmers.
+	vec2 ripple(vec2 p, float freq, float px, vec2 drift) {
+		float keep = 1.0 - smoothstep(0.18, 0.5, px * freq);
+		if (keep <= 0.0) return vec2(0.0);
+		vec2 q = p * freq + drift * uTime;
+		const float e = 0.35;
+		float a = wnoise(q);
+		return vec2(wnoise(q + vec2(e, 0.0)) - a, wnoise(q + vec2(0.0, e)) - a) / e * keep;
+	}
+
+	// A reservoir. Colour comes from the depth over the lake's own bed: water takes out red
+	// light first, then green, so the bed shows through at the edge, the shallows turn green
+	// and the deep basin goes dark blue.
+	void lake(float depth, float shoreN) {
+		vec3 V = normalize(cameraPosition - vWorld);
+		float px = gDist * uPixel / max(0.25, V.y);
+		vec2 p = vWorld.xz;
+		// Gusts: ruffled patches and calmer lanes between them.
+		float gust = smoothstep(0.25, 0.75, wnoise(p * 0.16 + vec2(uTime * 0.03, -uTime * 0.015)) * 0.7 + wnoise(p * 0.5 - uTime * 0.02) * 0.3);
+		float sheltered = smoothstep(0.02, 0.6, depth);
+		// Two scales: chop about 300 m across, and fine ripples on it.
+		vec2 chop = ripple(p + vec2(p.y, -p.x) * 0.15, 3.1, px, vec2(0.22, 0.13));
+		vec2 slope = chop * 0.06 * (0.5 + 0.5 * gust);
+		if (uHigh > 0.5) slope += ripple(p.yx * vec2(1.0, 1.6), 9.5, px, vec2(-0.5, 0.42)).yx * 0.065 * (0.25 + 0.75 * gust);
+		slope *= 0.35 + 0.65 * sheltered;
+		vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+		float ndv = max(dot(n, V), 0.0);
+		float fres = 0.025 + 0.975 * pow(1.0 - ndv, 5.0);
+		vec3 R = reflect(-V, n);
+		vec3 sky = mix(uSkyHorizon, uSkyTop, clamp(R.y * 1.4, 0.0, 1.0));
+		if (uHigh > 0.5) {
+			vec2 cp = R.xz / max(R.y, 0.12) * 0.9 + vec2(uTime * 0.012, uTime * 0.005);
+			float cl = wnoise(cp) * 0.62 + wnoise(cp * 2.7 + 3.1) * 0.38;
+			sky = mix(sky, mix(vec3(0.97, 0.98, 1.0), uSkyHorizon, 0.25), smoothstep(0.52, 0.86, cl) * 0.55 * (1.0 - uLift));
+		}
+		// Near the shore the water mirrors the banks, not the sky: a darker, browner band that
+		// fades toward open water (depth stands in for the distance to the shore).
+		float close = 1.0 - smoothstep(60.0, 220.0, gDist);
+		float nearShore = (1.0 - smoothstep(0.1, 0.9, depth)) * close;
+		vec3 hills = mix(vec3(0.16, 0.17, 0.1), vec3(0.32, 0.25, 0.16), wnoise(p * 0.6));
+		sky = mix(sky, hills * (1.0 - 0.75 * uLift), nearShore * 0.7);
+		float lit = 1.0 - 0.75 * uLift;
+		vec3 through = exp(-max(depth, 0.0) * vec3(6.5, 2.7, 2.1));
+		float basin = smoothstep(0.5, 4.5, depth);
+		vec3 water = mix(uShallow * 1.1, uDeep, smoothstep(0.1, 1.1, depth)) * mix(1.0, 0.62, basin);
+		// Wind-ruffled water is a touch lighter; slow patches of silt keep a big lake from being one flat colour.
+		water *= 0.93 + 0.12 * gust + 0.1 * (wnoise(p * 0.33 + 7.0) - 0.5);
+		vec3 bed = uSand * vec3(0.62, 0.56, 0.48) * lit;
+		vec3 body = mix(water * mix(1.0, 0.6, uLift), bed, through);
+		body = mix(body, vTint, uTintMix * smoothstep(45.0, 220.0, gDist));
+		body *= 1.0 - 0.6 * uLift;
+		vec3 col = mix(body, sky, fres * mix(0.85, 0.94, uLift));
+		// A thin broken line of foam lapping at the edge.
+		float lapN = wnoise(p * 7.0 + vec2(uTime * 0.25, -uTime * 0.18));
+		float lapAt = 0.03 + 0.018 * sin(uTime * 0.9 + p.x * 1.7 + p.y * 1.3);
+		float lap = (1.0 - smoothstep(0.012, 0.03, abs(depth + shoreN * 0.4 - lapAt))) * close;
+		col = mix(col, uFoamCol * (1.0 - 0.8 * uLift), lap * smoothstep(0.35, 0.8, lapN) * 0.5);
+		// Sun (or moon) glint: a sharp spark on the ripples in a soft broad sheen.
+		float rs = max(dot(R, uSunDir), 0.0);
+		col += uSunColor * (pow(rs, 260.0) * 2.4 + pow(rs, 28.0) * 0.16 * (0.5 + 0.5 * gust)) * (1.0 - 0.85 * uLift);
+		col += vec3(0.9, 0.95, 1.0) * vHi * mix(0.05, 0.012, uLift);
+		// Moon path: a broken, stretched band of glints across the water toward the camera.
+		if (uLift > 0.0) {
+			vec3 Rn = normalize(R);
+			float az = dot(normalize(Rn.xz + vec2(1e-5)), normalize(uMoonDir.xz));
+			float del = Rn.y - uMoonDir.y;
+			float path = smoothstep(0.9975, 0.99985, az) * exp(-del * del * 70.0);
+			float disc = pow(max(dot(Rn, uMoonDir), 0.0), 600.0);
+			col += uLift * uSunColor * (path * 0.12 * (1.0 - ndv) * (1.0 - ndv) + disc * 0.3);
+		}
+		float fog = smoothstep(uFogNear, uFogFar, gDist);
+		// The water thins to nothing over its last few metres, so the waterline is soft, not cut.
+		float edgeA = smoothstep(0.0, mix(0.11, 0.05, close), depth + shoreN * 0.6);
+		gl_FragColor = vec4(mix(col, uFogColor, fog), uAlpha * edgeA);
+		#include <tonemapping_fragment>
+		#include <encodings_fragment>
+	}
+
 	void main() {
 		if (uClip > 0.5) {
 			// Keep lake water inside its basin outline (plane spans u -0.82..1.45, v -1.45..1.45).
@@ -111,6 +192,10 @@ const FRAG = `
 			if (depth < 0.0) discard;
 		}
 		gDist = length(cameraPosition - vWorld);
+		if (vRow >= 0.0) {
+			lake(depth, shoreN);
+			return;
+		}
 		vec2 p = vWorld.xz * uScale;
 		// Organic domain warp breaks up regular sine-wave grids into natural wind-driven chop.
 		vec2 warp = vec2(wnoise(p * 0.75 + uTime * 0.08), wnoise(p * 0.75 + vec2(5.2, -3.1) - uTime * 0.06)) - 0.5;
@@ -137,48 +222,21 @@ const FRAG = `
 			float cl = wnoise(cp) * 0.62 + wnoise(cp * 2.7 + 3.1) * 0.38;
 			sky = mix(sky, mix(vec3(0.97, 0.98, 1.0), uSkyHorizon, 0.25), smoothstep(0.52, 0.86, cl) * 0.55 * (1.0 - uLift));
 		}
-		// Near the shore the water mirrors the hills around it, not the sky: a darker, greener band
-		// that fades out toward open water (the shallows, from the bed map, stand in for "near shore").
-		if (vRow >= 0.0) {
-			// Close views only: from far away a small lake is all "near shore" and would turn dark.
-			float nearShore = (1.0 - smoothstep(0.06, 0.55, depth)) * (1.0 - smoothstep(60.0, 220.0, gDist));
-			vec3 hills = mix(vec3(0.17, 0.19, 0.12), vec3(0.3, 0.25, 0.17), 0.5 + 0.5 * wnoise(vWorld.xz * 0.6));
-			sky = mix(sky, hills * (1.0 - 0.75 * uLift), nearShore * 0.6);
-		}
-		// Shallows show warm sandy/mineral bed through clear natural teal water; deep water is rich Sierra blue-teal.
-		float deepness = vRow >= 0.0 ? smoothstep(0.04, 0.95, depth) : 0.6;
-		vec3 shallowCol = mix(uShallow * 1.05, uSand * (1.0 - 0.75 * uLift), 0.34 * (1.0 - smoothstep(0.0, 0.45, depth)));
+		float deepness = 0.6;
+		vec3 shallowCol = uShallow * 1.05;
 		vec3 body = mix(shallowCol, uDeep * mix(0.94, 0.6, uLift), deepness) * (0.94 + 0.12 * g.z / 0.1);
 		// Keep the subtle % full tint for state overview; close up, water stays natural blue-teal (never muddy purple).
 		body = mix(body, vTint, uTintMix * smoothstep(45.0, 220.0, gDist));
 		// Night: the water body goes dark and the surface is mostly reflection.
 		body *= 1.0 - 0.6 * uLift;
 		vec3 col = mix(body, sky, fres * mix(0.72, 0.94, uLift));
-		// Delicate broken lapping foam right along the water's edge.
-		float lapN = wnoise(vWorld.xz * 4.5 + vec2(uTime * 0.25, -uTime * 0.18));
-		float lap = vRow >= 0.0 ? smoothstep(0.005, 0.03, depth) * (1.0 - smoothstep(0.035, 0.13, depth)) : 0.0;
-		col = mix(col, uFoamCol * (1.0 - 0.8 * uLift), lap * smoothstep(0.28, 0.78, lapN) * (0.28 + 0.14 * sin(uTime * 1.5 + vWorld.x * 0.9 + vWorld.z * 0.7)));
 		float spec = pow(max(dot(R, uSunDir), 0.0), 220.0);
 		float specSoft = pow(max(dot(R, uSunDir), 0.0), 36.0);
 		// The sun's glint + gentle wind-ripple shimmer; at night the moon's is much fainter.
 		col += uSunColor * (spec * 2.3 + specSoft * 0.14 * gust) * (1.0 - 0.85 * uLift);
 		col += vec3(0.9, 0.95, 1.0) * vHi * mix(0.05, 0.012, uLift);
-		// Night: moonlit sheen so water still reads against dark land.
-		// Moonlight: a broad soft sheen on the water as well as the sharp glint.
-		// Moon path: the moon sits low ahead of the viewer, so its reflection runs as a broken,
-		// vertically stretched band of glints across the water toward the camera.
-		if (uLift > 0.0 && vRow >= 0.0) {
-			vec3 Rn = normalize(R);
-			float az = dot(normalize(Rn.xz + vec2(1e-5)), normalize(uMoonDir.xz));
-			float del = Rn.y - uMoonDir.y;
-			// The ripples tilt R, which breaks the path into glints on its own.
-			float path = smoothstep(0.9975, 0.99985, az) * exp(-del * del * 70.0);
-			float disc = pow(max(dot(Rn, uMoonDir), 0.0), 600.0);
-			col += uLift * uSunColor * (path * 0.12 * (1.0 - ndv) * (1.0 - ndv) + disc * 0.3);
-		}
 		float fog = smoothstep(uFogNear, uFogFar, gDist);
-		float edgeA = vRow >= 0.0 ? smoothstep(0.0, 0.11, depth + shoreN) : 1.0;
-		gl_FragColor = vec4(mix(col, uFogColor, fog), uAlpha * edgeA);
+		gl_FragColor = vec4(mix(col, uFogColor, fog), uAlpha);
 		#include <tonemapping_fragment>
 		#include <encodings_fragment>
 	}`;
@@ -195,6 +253,7 @@ export function waterUniforms(THREE, quality = "high") {
 		uFogNear: { value: 900 },
 		uFogFar: { value: 2600 },
 		uLift: { value: 0 },
+		uPixel: { value: 0.001 },
 		uMoonDir: { value: new THREE.Vector3(0, 0.3, -1).normalize() },
 	};
 }

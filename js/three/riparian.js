@@ -557,7 +557,7 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 		}
 		if (pending.length) idle(work);
 	};
-	idle(work);
+	setTimeout(() => idle(work), 500); // after the page has opened
 	return {
 		group,
 		setUnsquash(value) {

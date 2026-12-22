@@ -151,9 +151,10 @@ function material(THREE, uniforms) {
 		shader.uniforms.uFrontOn = uniforms.uFrontOn;
 		shader.uniforms.uFTime = uniforms.uFTime;
 		shader.uniforms.uCloud = uniforms.uCloud;
+		shader.uniforms.uLevels = uniforms.uLevels;
 		shader.vertexShader = shader.vertexShader
-			.replace("#include <common>", "#include <common>\nattribute vec3 colorDry;\nattribute float bare;\nuniform float uDry;\nvarying vec3 vWPos;\nvarying vec3 vWN;\nvarying float vBare;\nvarying float vLY;")
-			.replace("#include <color_vertex>", "#include <color_vertex>\n\tvColor.rgb = mix(color.rgb, colorDry, uDry);\n\tvBare = bare;")
+			.replace("#include <common>", "#include <common>\nattribute vec3 colorDry;\nattribute float bare;\nattribute float lake;\nuniform sampler2D uLevels;\nvarying float vAbove;\nuniform float uDry;\nvarying vec3 vWPos;\nvarying vec3 vWN;\nvarying float vBare;\nvarying float vLY;")
+			.replace("#include <color_vertex>", "#include <color_vertex>\n\tvColor.rgb = mix(color.rgb, colorDry, uDry);\n\tvBare = bare;\n\tvAbove = lake < 0.0 ? 9.0 : position.y - texture2D(uLevels, vec2((lake + 0.5) / 64.0, 0.5)).r;")
 			.replace("#include <beginnormal_vertex>", "#include <beginnormal_vertex>\n\tvWN = normalize(objectNormal);")
 			.replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\n\tvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n\tvLY = transformed.y;");
 		// Close-up detail: grass grain and tufts on gentle ground, cracked rock on steep ground,
@@ -164,6 +165,7 @@ varying vec3 vWPos;
 varying vec3 vWN;
 varying float vBare;
 varying float vLY;
+varying float vAbove;
 uniform sampler2D uDetail;
 uniform float uNight;
 uniform float uGold;
@@ -242,6 +244,10 @@ vec4 gD1;`)
 			float rill = smoothstep(0.62, 0.9, texture2D(uDetail, q * 0.12 + 0.19).b) * smoothstep(0.08, 0.3, slope);
 			silt *= 1.0 - 0.28 * rill;
 			ground = mix(ground, ground * silt, smoothstep(0.05, 0.4, vBare) * 0.85);
+			// Damp ground just above the water this month: dark and wet at the edge, drying out
+			// upward into the pale bare bank. The band stays thin, so the exposed ring stays plain.
+			float damp = (1.0 - smoothstep(0.02, 0.2 + 0.12 * d2.g, vAbove)) * smoothstep(0.4, 0.9, vBare);
+			ground *= mix(vec3(1.0), vec3(0.5, 0.47, 0.45), damp);
 		}
 		// Rock: natural weathered granite/bedrock with restrained fissure contrast.
 		vec3 rockC = mix(vec3(lum) * vec3(1.03, 0.99, 0.93), c, 0.52) * mix(0.84, 1.12, gD1.r);
@@ -411,10 +417,14 @@ export function createTerrain(THREE, data, world, basins, quality) {
 	geom.setAttribute("color", new THREE.BufferAttribute(col, 3));
 	geom.setAttribute("colorDry", new THREE.BufferAttribute(colDry, 3));
 	geom.setAttribute("bare", new THREE.BufferAttribute(new Float32Array(n), 1));
+	geom.setAttribute("lake", new THREE.BufferAttribute(new Float32Array(n).fill(-1), 1));
 
 	const detail = detailTexture(THREE);
+	// This month's water level of every lake, for the damp band along its shore.
+	const levels = new THREE.DataTexture(new Float32Array(64 * 4).fill(-99), 64, 1, THREE.RGBAFormat, THREE.FloatType);
+	levels.needsUpdate = true;
 	const uniforms = { uDry: { value: 0.4 }, uDetail: { value: detail }, uNight: { value: 0 }, uGold: { value: 0.5 },
-		uFrontA: { value: null }, uFrontB: { value: null }, uFrontMix: { value: 1 }, uFrontOn: { value: 0 }, uFTime: { value: 0 }, uCloud: { value: 0 } };
+		uFrontA: { value: null }, uFrontB: { value: null }, uFrontMix: { value: 1 }, uFrontOn: { value: 0 }, uFTime: { value: 0 }, uCloud: { value: 0 }, uLevels: { value: levels } };
 	const mat = material(THREE, uniforms);
 	const mesh = new THREE.Mesh(geom, mat);
 	mesh.receiveShadow = true;
@@ -479,6 +489,10 @@ export function createTerrain(THREE, data, world, basins, quality) {
 		setClouds(v) {
 			uniforms.uCloud.value = v;
 		},
+		setLevels(list) {
+			list.forEach((y, i) => { levels.image.data[i * 4] = y; });
+			levels.needsUpdate = true;
+		},
 		setDryness(v) {
 			uniforms.uDry.value = v;
 		},
@@ -498,6 +512,8 @@ function buildPatches(THREE, P, world, basins, quality, grids = []) {
 	const colors = [];
 	const colorsDry = [];
 	const bare = [];
+	const lake = [];
+	const order = new Map(basins.basins.map((b, i) => [ b, i ]));
 	const indices = [];
 	const a = new THREE.Color();
 	const b = new THREE.Color();
@@ -568,6 +584,7 @@ function buildPatches(THREE, P, world, basins, quality, grids = []) {
 				colors.push(a.r, a.g, a.b);
 				colorsDry.push(b.r, b.g, b.b);
 				bare.push(s && zone === "bowl" ? 1 : 0);
+				lake.push(s && zone !== "outside" ? order.get(basins.byId.get(s.basinId) ?? bs) : order.get(bs));
 			}
 		}
 		base += (nu + 1) * (nv + 1);
@@ -578,6 +595,7 @@ function buildPatches(THREE, P, world, basins, quality, grids = []) {
 	g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
 	g.setAttribute("colorDry", new THREE.Float32BufferAttribute(colorsDry, 3));
 	g.setAttribute("bare", new THREE.Float32BufferAttribute(bare, 1));
+	g.setAttribute("lake", new THREE.Float32BufferAttribute(lake, 1));
 	g.setIndex(indices);
 	g.computeVertexNormals();
 	return g;
@@ -631,6 +649,7 @@ function buildSurround(THREE, P, world) {
 	geom.setAttribute("color", new THREE.BufferAttribute(col, 3));
 	geom.setAttribute("colorDry", new THREE.BufferAttribute(col.slice(), 3));
 	geom.setAttribute("bare", new THREE.BufferAttribute(new Float32Array(n), 1));
+	geom.setAttribute("lake", new THREE.BufferAttribute(new Float32Array(n).fill(-1), 1));
 	geom.setIndex(index);
 	geom.computeVertexNormals();
 	return geom;

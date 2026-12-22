@@ -1693,6 +1693,11 @@ async function main() {
 		const water = await debug3d(page, "c.verifyWater()");
 		check("Rivers and outflows lie on the terrain", water.maxGap < 0.35, `max gap ${water.maxGap} (${water.worst}), ${water.strips} strips`);
 		check("Rivers and outflows only run downhill", water.maxClimb <= 0.46, `max climb ${water.maxClimb}`);
+		// Rivers meet as confluences: no two lines cut across each other and run on, and the American
+		// River below Folsom runs out of the dam's own river instead of starting beside it.
+		const crossings = await debug3d(page, "c.riverCrossings()");
+		const american = (await debug3d(page, "c.ribbonEnds()")).find((e) => e.name === "American" && e.which === "start");
+		check("Rivers join instead of crossing (Folsom's forks end in its inflow)", crossings.length === 0 && american?.to === "FOL" && american.near < 0.3, `${crossings.length} crossings${crossings.length ? ` ${JSON.stringify(crossings.slice(0, 3))}` : ""}; American starts ${american?.near} from ${american?.to}`);
 		// No river stops dead on a slope: each one meets another river, a main stem, a lake or the
 		// sea, or fades out (dwindling) where the ground levels out or holds it in a hollow.
 		const ends = await debug3d(page, "c.riverEndings()");

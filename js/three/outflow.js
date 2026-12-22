@@ -11,7 +11,19 @@ const RIBBON_VERT = `
 	attribute float aAlong;
 	attribute vec4 aMeta; // dam, kind, total length, overview weight (big rivers 1; a chute: where its concrete ends)
 	attribute vec2 aDir; // horizontal side vector of the strip
+	attribute vec3 aShape; // nominal half width before the month's release, the bend (+ turns toward +side), strip width over river width
+	attribute vec4 aJoin; // nearest other river: signed offset, cosine across it, its shape, code (see joinRivers)
 	varying float vFar;
+	varying float vHalf;
+	varying float vWater;
+	varying float vBend;
+	varying vec2 vDir;
+	varying float vJoin;
+	varying float vTrib;
+	// Half-width factor per kind for a release value (the same as widthFor below).
+	float widthFor(float kind, float rel) {
+		return kind < 0.5 ? 0.38 + 0.8 * rel : kind < 1.5 ? 0.3 + 0.25 * rel : kind < 2.5 ? 1.0 : 0.7 + 0.9 * rel;
+	}
 	uniform float uRelease[DAMS];
 	uniform float uSpill[DAMS];
 	uniform float uLevel[DAMS];
@@ -39,6 +51,20 @@ const RIBBON_VERT = `
 		vSide = aSide;
 		vAlong = aAlong;
 		vRel = rel;
+		vHalf = max(0.02, aShape.x * widthFor(kind, rel) * aShape.z);
+		vWater = 0.82 / aShape.z;
+		vBend = aShape.y;
+		vDir = aDir;
+		// Where another river runs under this one: how far across it this point is (1 = its outer edge).
+		vJoin = 9.0;
+		vTrib = 0.0;
+		if (aJoin.w > -0.5) {
+			vTrib = step(512.0, aJoin.w);
+			float code = aJoin.w - 512.0 * vTrib;
+			float ok = floor(code / 64.0 + 0.001);
+			int od = int(code - ok * 64.0 + 0.5);
+			vJoin = abs(aJoin.x + aSide * vHalf * aJoin.y) / max(0.02, aJoin.z * widthFor(ok, uRelease[od]) * BANK);
+		}
 		vLevel = uLevel[k];
 		vYl = position.y;
 		vKind = kind;
@@ -62,6 +88,12 @@ const RIBBON_FRAG = `
 	uniform vec3 uSkyTop;
 	uniform vec3 uSkyHorizon;
 	uniform vec3 uBank;
+	uniform float uDryG;
+	varying float vWater;
+	varying float vBend;
+	varying vec2 vDir;
+	varying float vJoin;
+	varying float vTrib;
 	varying float vSide;
 	varying float vAlong;
 	varying float vRel;
@@ -95,27 +127,36 @@ const RIBBON_FRAG = `
 		}
 		float chute = step(1.5, vKind) * step(vKind, 2.5);
 		float speed = mix(0.85 + 2.4 * vRel, 6.8, chute);
-		float side = abs(vSide);
+		vec3 V = normalize(cameraPosition - vWorld);
+		// The river runs in a cut: its water lies a little below the banks, so the line of sight meets
+		// it further on than the ground would be. The near bank hides some of it, the far bank shows its face.
+		float cut = (1.0 - chute) * (1.0 - vFar);
+		float par = clamp(dot(V.xz, vDir) / max(V.y, 0.3) * 0.2, -0.24, 0.24) * cut;
+		// The channel swings to the outside of a bend and leaves a gravel bar on the inside.
+		float across = vSide - par + 0.13 * vBend * cut;
+		float side = abs(across);
 		// Ground slope under the ribbon (from screen-space derivatives): white water where
 		// the river runs steeply over riffles and drops.
 		vec3 gN = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
 		float steep = 1.0 - abs(gN.y);
-		// Organic meandering shoreline: two frequencies of bank wobble plus occasional gravel bars.
-		float bankSeed = vSide > 0.0 ? 1.7 : 5.3;
+		// Wandering shoreline: a slow swell and narrowing (its mean is the month's width), small bank
+		// wobble and gravel bars.
+		float bankSeed = across > 0.0 ? 1.7 : 5.3;
 		float wob = (noise(vec2(vAlong * 0.45, bankSeed)) - 0.5) * 0.65
-			+ (noise(vec2(vAlong * 1.45, bankSeed + 3.1)) - 0.5) * 0.35;
-		float waterEdge = mix(0.66, 0.96, chute) + wob * 0.18 * (1.0 - chute);
-		float wet = 1.0 - smoothstep(waterEdge - 0.07, waterEdge + 0.04, side);
+			+ (noise(vec2(vAlong * 1.45, bankSeed + 3.1)) - 0.5) * 0.35
+			+ (noise(vec2(vAlong * 0.17 + 7.0, 2.9)) - 0.5) * 0.7;
+		float waterEdge = mix(vWater, 0.96, chute) + wob * 0.17 * (1.0 - chute);
+		float aa = min(0.08, fwidth(side)) + 0.012;
+		float wet = 1.0 - smoothstep(waterEdge - aa, waterEdge + aa, side);
 		wet = mix(wet, 1.0, vFar);
 		// Flowing ripples: two angled octaves carried downstream at slightly different speeds.
-		vec2 q1 = vec2(vAlong * 1.55 - uTime * speed, vSide * 2.1 + sin(vAlong * 0.6) * 0.25);
-		vec2 q2 = vec2(vAlong * 2.6 - uTime * speed * 1.35 + vSide * 0.9, vSide * 2.9 - vAlong * 0.55);
+		vec2 q1 = vec2(vAlong * 1.55 - uTime * speed, across * 2.6 + sin(vAlong * 0.6) * 0.25);
+		vec2 q2 = vec2(vAlong * 2.6 - uTime * speed * 1.35 + across * 0.9, across * 3.6 - vAlong * 0.55);
 		float h0 = ripple(q1) * 0.62 + ripple(q2) * 0.38;
 		float hx = ripple(q1 + vec2(0.08, 0.0)) * 0.62 + ripple(q2 + vec2(0.08, 0.0)) * 0.38;
 		float hy = ripple(q1 + vec2(0.0, 0.08)) * 0.62 + ripple(q2 + vec2(0.0, 0.08)) * 0.38;
 		float rough = 2.0 + 2.8 * vRel + 5.5 * steep;
 		vec3 n = normalize(vec3((h0 - hx) * rough, 1.0, (h0 - hy) * rough * 0.85));
-		vec3 V = normalize(cameraPosition - vWorld);
 		float ndv = max(dot(n, V), 0.0);
 		float fres = 0.04 + 0.96 * pow(1.0 - ndv, 4.5);
 		vec3 R = reflect(-V, n);
@@ -139,7 +180,7 @@ const RIBBON_FRAG = `
 		float foamN = noise(vec2(vAlong * 1.7 - uTime * speed * 0.85, vSide * 4.2)) * 0.55
 			+ noise(vec2(vAlong * 4.1 - uTime * speed * 1.3, vSide * 8.5)) * 0.45;
 		float rapids = smoothstep(0.14, 0.42, steep) * (0.45 + 0.55 * vRel);
-		float bankLap = smoothstep(waterEdge - 0.12, waterEdge - 0.01, side) * (1.0 - smoothstep(waterEdge - 0.01, waterEdge + 0.03, side)) * (0.18 + 0.25 * vRel);
+		float bankLap = smoothstep(waterEdge - 0.1, waterEdge - 0.02, side) * wet * (0.18 + 0.25 * vRel);
 		float foam = smoothstep(0.56, 0.86, h0 * 0.35 + foamN * 0.65) * (rapids * 1.1 + churn * 0.95);
 		foam += churn * 0.42 * smoothstep(0.28, 0.72, foamN);
 		foam += bankLap * smoothstep(0.42, 0.78, foamN) * (1.0 - chute);
@@ -148,25 +189,43 @@ const RIBBON_FRAG = `
 		foam = mix(foam, (0.35 + 0.65 * sheet) * (0.5 + 0.5 * smoothstep(0.1, 0.35, steep)), chute);
 		vec3 foamC = uFoam * mix(1.0, 0.18, uNight);
 		col = mix(col, foamC, clamp(foam, 0.0, 1.0) * 0.88);
-		// Riparian gravel/cobble margin: dark wet stones right beside the water, drying smoothly into the canyon floor.
+		// The bank: a wet foot, a cut face lit by the sun on one side and in shade on the other, then a
+		// low margin that thins into the land itself, with grass and scrub along it (green even in a
+		// dry year, when the river is what keeps it alive).
 		float grit = noise(vWorld.xz * 15.0) * 0.6 + noise(vWorld.xz * 5.0) * 0.4;
-		float dryness = smoothstep(waterEdge, 0.96, side);
-		vec3 wetRock = uBank * 0.42 * (0.72 + 0.48 * grit);
-		vec3 dryGravel = uBank * 0.86 * (0.78 + 0.38 * grit);
-		vec3 bank = mix(wetRock, dryGravel, dryness) * (1.0 - 0.7 * uNight);
+		float up = clamp((side - waterEdge) / (0.08 + 0.2 * noise(vec2(vAlong * 0.9, bankSeed + 5.7))), 0.0, 1.0);
+		float face = 1.0 - smoothstep(0.75, 1.0, up);
+		vec3 faceN = normalize(vec3(-sign(across) * vDir.x * 0.75, 1.0, -sign(across) * vDir.y * 0.75));
+		float lit = mix(1.0, clamp(dot(faceN, uSunDir), 0.0, 1.0) * 1.05 + 0.2, face * cut);
+		vec3 soil = uBank * mix(0.62, 1.4, smoothstep(0.0, 0.6, up)) * (0.72 + 0.5 * grit);
+		float bar = smoothstep(0.15, 0.7, vBend * sign(across)) * cut;
+		soil = mix(soil, uBank * 1.45 * (0.75 + 0.45 * grit), bar * smoothstep(0.1, 0.4, up));
+		float tuft = noise(vWorld.xz * 7.0 + 3.0) * 0.6 + noise(vWorld.xz * 19.0) * 0.4;
+		float grass = smoothstep(0.42, 0.56, tuft + 0.16 * up - 0.25 * bar) * smoothstep(0.1, 0.7, up);
+		vec3 green = mix(vec3(0.075, 0.12, 0.035), vec3(0.15, 0.15, 0.055), uDryG) * (0.65 + 0.7 * tuft);
+		vec3 bank = mix(soil, green, grass * 0.85) * lit * (1.0 - 0.7 * uNight);
 		col = mix(bank, col, wet);
 		// Dry run-out: stony bed, darker down the middle, wetting as the spill starts.
 		vec3 bed = uBank * mix(0.36, 0.62, smoothstep(0.2, 0.9, side)) * (0.72 + 0.46 * grit) * (1.0 - 0.7 * uNight);
 		col = mix(col, bed, runOut * (1.0 - smoothstep(0.02, 0.2, vRel)));
 		// From afar: a clean natural river blue so the network reads clearly on the state view (dimmer at night).
 		col = mix(col, uWater * mix(1.6, 0.9, uNight) + vec3(0.03, 0.07, 0.11), vFar * 0.75);
-		// Soft, irregular feathering on the outer bank so the strip melts invisibly into the terrain.
-		float outerWob = (noise(vec2(vAlong * 1.1, bankSeed + 9.2)) - 0.5) * 0.14 * (1.0 - chute);
-		float edge = 1.0 - smoothstep(waterEdge + 0.04, 0.98 + outerWob, side);
-		edge = mix(edge, 1.0 - smoothstep(0.75, 1.0, side), vFar);
+		// The margin breaks up into tufts and thins out before the strip's edge, so the land shows
+		// through it and there is no outline.
+		float rim = (1.0 - abs(vSide)) / 0.3 + (noise(vec2(vAlong * 1.1, bankSeed + 9.2)) - 0.5) * 0.5;
+		float thin = smoothstep(0.0, 1.0, rim);
+		float margin = mix(thin * 0.3 + 0.62 * smoothstep(0.0, 0.2, tuft - 0.72 + 0.5 * thin) * grass, 0.96, face);
+		margin *= smoothstep(0.0, 0.06, 1.0 - abs(vSide));
+		float edge = mix(mix(margin, 1.0, wet), 1.0 - smoothstep(0.97, 1.0, abs(vSide)), chute);
+		// Joins: inside the other river's water neither bank is drawn, so the two run together, and the
+		// one that joins fades into the bigger one's current.
+		float inJoin = 1.0 - smoothstep(WATER - 0.12, WATER + 0.1, vJoin);
+		edge *= 1.0 - inJoin * (1.0 - wet) * cut;
+		edge *= 1.0 - vTrib * cut * (1.0 - smoothstep(0.08, WATER, vJoin));
+		edge = mix(edge, 1.0 - smoothstep(0.75, 1.0, abs(vSide)), vFar);
 		float ends = vKind < 0.5 ? smoothstep(0.0, 12.0, vEnd) : vKind < 1.5 ? smoothstep(0.0, 5.0, vAlong) : vKind > 2.5 ? smoothstep(0.0, 1.0, vAlong) : 1.0;
 		float chuteA = max(clamp(vRel * 1.5, 0.0, 1.0), runOut * 0.9 * smoothstep(0.0, 0.4, vRun));
-		float a = edge * ends * mainFade * lakeBlend * mix(1.0, chuteA, chute) * mix(0.78, 0.98, wet);
+		float a = edge * ends * mainFade * lakeBlend * mix(1.0, chuteA, chute) * mix(0.95, 0.98, wet);
 		float fog = smoothstep(uFogNear, uFogFar, length(cameraPosition - vWorld));
 		gl_FragColor = vec4(mix(col, uFogColor, fog), a);
 		#include <tonemapping_fragment>
@@ -231,8 +290,100 @@ const LIGHT_FRAG = `
 		#include <encodings_fragment>
 	}`;
 
-// Strips are drawn this much wider than the water to hold a feathered wet-cobble & gravel bank on each side.
-const BANK = 1.24;
+// Strips are drawn wider than the river to hold its cut bank and a grassy margin on each side; the
+// water itself fills WATER of the strip, 0.82 of the nominal half width for the month's release.
+const BANK = 1.5;
+// At a dam's foot the canyon walls stand close, so the strip starts narrow and its banks open out.
+const bankAt = (st, along) => {
+	if (st.kind === KIND.CHUTE) return 1;
+	const t = st.kind === KIND.OUTFLOW ? Math.min(1, along / 2.5) : 1;
+	return 1.2 + (BANK - 1.2) * t;
+};
+const WATER = 0.82 / BANK;
+const consts = (glsl, n) => glsl.replace(/DAMS/g, String(n)).replace(/\bBANK\b/g, BANK.toFixed(3)).replace(/\bWATER\b/g, WATER.toFixed(4));
+
+// Joins between rivers. For every strip row close to another river: this row's offset from that
+// river's centreline, how squarely the two cross, and the other river's nominal half width, so the
+// shader knows how far across the other river each point lies for any month's widths. The code holds
+// the other river's dam and kind, plus 512 when this river is the one that joins (it ends there).
+export function joinRivers(strips, count) {
+	const R = 3.2;
+	const out = new Float32Array(count * 4);
+	for (let v = 0; v < count; v++) out[v * 4 + 3] = -1;
+	const riv = strips.filter((st) => st.kind !== KIND.CHUTE);
+	const cells = new Map();
+	const key = (x, z) => Math.floor(x / R) * 100003 + Math.floor(z / R);
+	riv.forEach((st, si) => st.centre.forEach((p, i) => {
+		const k = key(p[0], p[2]);
+		if (!cells.has(k)) cells.set(k, []);
+		cells.get(k).push(si, i);
+	}));
+	const near = (x, z, self) => {
+		let best = null;
+		let bd = R;
+		for (let a = -1; a <= 1; a++) {
+			for (let b = -1; b <= 1; b++) {
+				const c = cells.get(key(x + a * R, z + b * R));
+				if (!c) continue;
+				for (let n = 0; n < c.length; n += 2) {
+					if (c[n] === self) continue;
+					const p = riv[c[n]].centre[c[n + 1]];
+					const d = Math.hypot(p[0] - x, p[2] - z);
+					if (d < bd) {
+						bd = d;
+						best = [ c[n], c[n + 1] ];
+					}
+				}
+			}
+		}
+		return best;
+	};
+	// A river joins another when one of its ends lies on it.
+	const touches = (a, b) => [ a.centre[0], a.centre[a.centre.length - 1] ].some((e) => b.centre.some((p) => Math.hypot(p[0] - e[0], p[2] - e[2]) < 0.9));
+	const memo = new Map();
+	const joinsInto = (a, b) => {
+		const k = a * 1000 + b;
+		if (!memo.has(k)) memo.set(k, touches(riv[a], riv[b]) && (!touches(riv[b], riv[a]) || a > b));
+		return memo.get(k);
+	};
+	riv.forEach((st, si) => st.centre.forEach((p, i) => {
+		const hit = near(p[0], p[2], si);
+		if (!hit) return;
+		const [ oi, j ] = hit;
+		const o = riv[oi];
+		// Past the other river's own end there is nothing to join.
+		const q = o.centre[j];
+		const [ nx, nz ] = o.frames[j];
+		const along = (p[0] - q[0]) * nz - (p[2] - q[2]) * nx;
+		if ((j === 0 || j === o.centre.length - 1) && Math.abs(along) > 0.35) return;
+		const [ sx, sz ] = st.frames[i];
+		const row = [ (p[0] - q[0]) * nx + (p[2] - q[2]) * nz, sx * nx + sz * nz, o.shape(j, o.alongs[j]), o.dam + 64 * o.kind + (joinsInto(si, oi) ? 512 : 0) ];
+		for (let c = 0; c < ACROSS.length; c++) out.set(row, (st.start + i * ACROSS.length + c) * 4);
+	}));
+	return out;
+}
+
+// Per row: the strip's nominal half width and how sharply it bends (-1..1, + toward its +side).
+function rowShapes(strips, count) {
+	const out = new Float32Array(count * 3);
+	for (const st of strips) {
+		const c = st.centre;
+		const raw = c.map((p, i) => {
+			const a = c[Math.max(0, i - 4)];
+			const b = c[Math.min(c.length - 1, i + 4)];
+			const [ ux, uz ] = [ p[0] - a[0], p[2] - a[2] ];
+			const [ vx, vz ] = [ b[0] - p[0], b[2] - p[2] ];
+			const l = Math.hypot(ux, uz) * Math.hypot(vx, vz);
+			return l > 1e-6 ? Math.max(-1, Math.min(1, (ux * vz - uz * vx) / l * 1.6)) : 0;
+		});
+		for (let i = 0; i < c.length; i++) {
+			let bend = 0;
+			for (let k = -3; k <= 3; k++) bend += raw[Math.max(0, Math.min(c.length - 1, i + k))] / 7;
+			for (let k = 0; k < ACROSS.length; k++) out.set([ st.shape(i, st.alongs[i]), bend, bankAt(st, st.alongs[i]) ], (st.start + i * ACROSS.length + k) * 3);
+		}
+	}
+	return out;
+}
 
 export function createOutflow(THREE, basins, dams, world, shared, quality) {
 	const list = basins.basins;
@@ -622,6 +773,53 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 		}
 	}
 
+	// Inflow of each lake: traced from its upstream shore up the valley floor (lowest ground that
+	// never drops going upstream, so the river never climbs going down), then carried from the shore
+	// across the lake bed toward the dam, so it meets the water at any level.
+	const inSeqs = list.map((b) => router.drape(intoBed(upValley(b, b.Lu * 1.6 + 12), b)));
+	// Near a point of another line? (its bounding box first, so far-off lines cost nothing)
+	const boxOf = (sq) => sq.reduce((o, p) => [ Math.min(o[0], p[0]), Math.min(o[1], p[2]), Math.max(o[2], p[0]), Math.max(o[3], p[2]) ], [ Infinity, Infinity, -Infinity, -Infinity ]);
+	const MEET = 0.45;
+	const meetAt = (sq, box, x, z) => (x < box[0] - MEET || z < box[1] - MEET || x > box[2] + MEET || z > box[3] + MEET ? undefined : sq.find((q) => Math.hypot(q[0] - x, q[2] - z) < MEET));
+	// Two inflows that share a valley above their lakes (Courtright's and Wishon's) must not weave
+	// over each other: one of them begins below the last place they meet on open ground.
+	const lastMeet = (a, b) => {
+		const box = boxOf(b);
+		for (let k = a.length - 1; k >= 0; k--) {
+			if (meetAt(b, box, a[k][0], a[k][2]) && !lakeAt(a[k][0], a[k][2], null, 1.0)) return k;
+		}
+		return -1;
+	};
+	for (let a = 0; a < n; a++) {
+		for (let b = a + 1; b < n; b++) {
+			if (Math.hypot(list[a].cx - list[b].cx, list[a].cz - list[b].cz) > list[a].Lu * 3 + list[b].Lu * 3) continue;
+			const ka = lastMeet(inSeqs[a], inSeqs[b]);
+			if (ka < 0) continue;
+			const kb = lastMeet(inSeqs[b], inSeqs[a]);
+			const [ seq, k ] = inSeqs[a].length - ka >= inSeqs[b].length - kb ? [ inSeqs[a], ka ] : [ inSeqs[b], kb ];
+			if (seq.length - k > 8) seq.splice(0, k);
+		}
+	}
+	// A river that runs into a lake and meets that lake's own inflow on the way ends there, as a
+	// confluence, instead of crossing it.
+	const inBoxes = inSeqs.map(boxOf);
+	outSeq.forEach((seq, di) => {
+		if (!seq || seq.length < 8 || joins[di]) return;
+		let cut = null;
+		for (let k = 6; k < seq.length && !cut; k++) {
+			for (const [ oi, other ] of inSeqs.entries()) {
+				if (oi === di || other.length <= 6) continue;
+				const q = meetAt(other, inBoxes[oi], seq[k][0], seq[k][2]);
+				if (q) cut = [ k, q ];
+			}
+		}
+		// Another dam's river may already end further down this one.
+		if (!cut || outSeq.some((o, oi) => joins[oi] === list[di].r.id && seq.findIndex((p) => Math.hypot(p[0] - o[o.length - 1][0], p[2] - o[o.length - 1][2]) < 1.2) >= cut[0])) return;
+		seq.length = cut[0];
+		const last = seq[seq.length - 1];
+		seq.push([ cut[1][0], Math.min(last[1], cut[1][1]), cut[1][2] ]);
+	});
+
 	list.forEach((b, di) => {
 		const info = dams.info.get(b.r.id);
 		const sc = scales[di];
@@ -724,11 +922,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 			if (next) into[di] = next.r.id;
 		}
 
-		// Inflow: traced from the lake's upstream shore up the valley floor (lowest ground that
-		// never drops going upstream, so the river never climbs going down), then carried from
-		// the shore across the lake bed toward the dam, so it meets the water at any level.
-		const inPts = intoBed(upValley(b, b.Lu * 1.6 + 12), b);
-		const inSeq = router.drape(inPts);
+		const inSeq = inSeqs[di];
 		if (inSeq.length > 6) {
 			const st = stripGeometry(inSeq, out, { dam: di, kind: KIND.INFLOW, weight: weightOf(b) });
 			const shape = (i) => sc * (0.6 + 0.4 * (i / inSeq.length));
@@ -836,7 +1030,9 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 	for (const r of mainRuns) {
 		for (const atEnd of [ false, true ]) {
 			const end = atEnd ? r.seq[r.seq.length - 1] : r.seq[0];
-			if (lakeAt(end[0], end[2], null, 1.6) || atSea(end[0], end[2])) continue;
+			// (a main stem that starts beside its own dam runs out of that dam's river, below)
+			const lake = lakeAt(end[0], end[2], null, 1.6);
+			if ((lake && (atEnd || STEM_DAM[r.line.name] !== lake.r.id)) || atSea(end[0], end[2])) continue;
 			let pool = others(r, false);
 			// Nearest point of another river that the line can reach without turning back on itself
 			// (the reach leaves within about 105 degrees of the line's own heading at that point).
@@ -925,14 +1121,16 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 	geom.setAttribute("aAlong", new THREE.Float32BufferAttribute(out.along, 1));
 	geom.setAttribute("aMeta", new THREE.Float32BufferAttribute(out.meta, 4));
 	geom.setAttribute("aDir", new THREE.Float32BufferAttribute(out.dir, 2));
+	geom.setAttribute("aShape", new THREE.BufferAttribute(rowShapes(strips, out.count), 3));
+	geom.setAttribute("aJoin", new THREE.BufferAttribute(joinRivers(strips, out.count), 4));
 	geom.setIndex(out.index);
 	const release = new Array(n).fill(0);
 	const levelU = new Array(n).fill(-100);
 	const spill = new Array(n).fill(0);
 	const night = { value: 0 };
 	const ribbonMat = new THREE.ShaderMaterial({
-		vertexShader: RIBBON_VERT.replace(/DAMS/g, String(n)),
-		fragmentShader: RIBBON_FRAG,
+		vertexShader: consts(RIBBON_VERT, n),
+		fragmentShader: consts(RIBBON_FRAG, n),
 		uniforms: {
 			uTime: shared.uTime,
 			uFogColor: shared.uFogColor,
@@ -945,6 +1143,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 			uSunColor: shared.uSunColor,
 			uSkyTop: shared.uSkyTop,
 			uSkyHorizon: shared.uSkyHorizon,
+			uDryG: { value: 0.5 },
 			uBank: { value: new THREE.Color(0x6e6352) },
 			uWater: { value: new THREE.Color(0x2f7186) },
 			uFoam: { value: new THREE.Color(0xf2fbff) },
@@ -1040,9 +1239,9 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 	}
 	function fillLevels(st) {
 		st.ys = LEVELS.map((rel) => {
-			const k = widthFor(st.kind, rel) * (st.kind === KIND.CHUTE ? 1 : BANK);
+			const k = widthFor(st.kind, rel);
 			const tmp = new Float32Array(st.rows * ACROSS.length * 3);
-			placeStrip({ ...st, start: 0 }, st.centre, (i, d) => st.shape(i, d) * k, st.sample, tmp);
+			placeStrip({ ...st, start: 0 }, st.centre, (i, d) => st.shape(i, d) * k * bankAt(st, d), st.sample, tmp);
 			const ys = new Float32Array(st.rows * ACROSS.length);
 			for (let v = 0; v < ys.length; v++) ys[v] = tmp[v * 3 + 1];
 			return ys;
@@ -1062,9 +1261,8 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 		for (const st of strips) {
 			const rel = Math.min(1, Math.max(0, outlet[st.dam]));
 			const k = widthFor(st.kind, rel);
-			const bank = st.kind === KIND.CHUTE ? 1 : BANK;
 			if (!st.ys) {
-				placeStrip(st, st.centre, (i, d) => st.shape(i, d) * k * bank, st.sample, pos);
+				placeStrip(st, st.centre, (i, d) => st.shape(i, d) * k * bankAt(st, d), st.sample, pos);
 				continue;
 			}
 			const seg = Math.min(LEVELS.length - 2, Math.floor(rel * (LEVELS.length - 1)));
@@ -1072,7 +1270,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 			const hi = st.ys[seg + 1];
 			const t = rel * (LEVELS.length - 1) - seg;
 			let local = 0;
-			placeStrip(st, st.centre, (i, d) => st.shape(i, d) * k * bank, () => {
+			placeStrip(st, st.centre, (i, d) => st.shape(i, d) * k * bankAt(st, d), () => {
 				const y = lo[local] + (hi[local] - lo[local]) * t;
 				local++;
 				return y;
@@ -1226,6 +1424,35 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 			});
 			return res;
 		},
+		// For tests: places where two river lines cut across each other and both run on past the
+		// crossing (a plus shape), instead of one ending in the other as a confluence.
+		crossings(past = 1.5) {
+			const rib = strips.filter((st) => st.kind === KIND.OUTFLOW || st.kind === KIND.INFLOW);
+			const cross = (ax, az, bx, bz) => ax * bz - az * bx;
+			const res = [];
+			for (let a = 0; a < rib.length; a++) {
+				for (let b = a + 1; b < rib.length; b++) {
+					const [ A, B ] = [ rib[a], rib[b] ];
+					for (let i = 1; i < A.centre.length; i++) {
+						const [ p, q ] = [ A.centre[i - 1], A.centre[i] ];
+						for (let j = 1; j < B.centre.length; j++) {
+							const [ u, v ] = [ B.centre[j - 1], B.centre[j] ];
+							if (Math.abs(p[0] - u[0]) > 1 || Math.abs(p[2] - u[2]) > 1) continue;
+							const d1 = cross(q[0] - p[0], q[2] - p[2], u[0] - p[0], u[2] - p[2]);
+							const d2 = cross(q[0] - p[0], q[2] - p[2], v[0] - p[0], v[2] - p[2]);
+							const d3 = cross(v[0] - u[0], v[2] - u[2], p[0] - u[0], p[2] - u[2]);
+							const d4 = cross(v[0] - u[0], v[2] - u[2], q[0] - u[0], q[2] - u[2]);
+							if (d1 * d2 >= 0 || d3 * d4 >= 0) continue;
+							// (Wishon's inflow and Courtright's share a stretch down on Courtright's bed.)
+							if (lakeAt(p[0], p[2], null, 1.0)) continue;
+							const rest = Math.min(A.alongs[i], A.length - A.alongs[i], B.alongs[j], B.length - B.alongs[j]);
+							if (rest > past) res.push({ a: `${list[A.dam].r.id}/${A.kind}`, b: `${list[B.dam].r.id}/${B.kind}`, x: +p[0].toFixed(1), z: +p[2].toFixed(1), rest: +rest.toFixed(1) });
+						}
+					}
+				}
+			}
+			return res;
+		},
 		// The drawn river below a dam as world [x, z] points from the dam toe, followed on into
 		// the river it joins (another dam's outflow line), as far as the drawn lines go.
 		riverPath(di) {
@@ -1290,6 +1517,10 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 				spill[i] = spillNow[i];
 				mist[i] = Math.min(1, outlet[i] * 0.75 + spillNow[i] * 0.9);
 			}
+		},
+		// How cured the land is this month (0 green, 1 golden): the banks' grass follows it part way.
+		setGold(v) {
+			ribbonMat.uniforms.uDryG.value = v;
 		},
 		setNight(v) {
 			night.value = v;

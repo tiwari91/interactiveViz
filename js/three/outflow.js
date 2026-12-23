@@ -923,7 +923,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			const concreteEnd = info.chute.reduce((acc, p, i) => (i ? acc + Math.hypot(p[0] - info.chute[i - 1][0], p[2] - info.chute[i - 1][2]) : 0), 0);
 			const st = stripGeometry(line, out, { dam: di, kind: KIND.CHUTE, weight: line.length > info.chute.length ? concreteEnd : 1e6 });
 			// On the concrete the floor height stands; past it the water lies on the ground.
-			strips.push({ ...st, kind: KIND.CHUTE, dam: di, centre: line, shape: (i) => info.chuteWidth * (i >= info.chute.length ? 1.25 : 1), sample: (x, z, y) => Math.max(y, drawn(x, z)) });
+			strips.push({ ...st, kind: KIND.CHUTE, dam: di, centre: line, shape: (i) => info.chuteWidth * (i >= info.chute.length ? 1 + 0.9 * smooth(0, 5, i - info.chute.length + 1) : 1), sample: (x, z, y) => Math.max(y, drawn(x, z)) });
 		}
 	});
 
@@ -1195,7 +1195,12 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 
 	const group = new THREE.Group();
 	group.add(ribbon, mistPoints, lights);
-	const boulders = quality === "high" ? createRiverRocks(THREE, strips, { dams: n, release, shared, textures, night }) : null;
+	const inLake = (x, z) => list.some((b) => {
+		if (Math.abs(x - b.cx) > b.reach || Math.abs(z - b.cz) > b.reach) return false;
+		const [ u, v ] = b.toLocal(x, z);
+		return u > b.dam.u && b.sOf(u, v) < 1.02;
+	});
+	const boulders = quality === "high" ? createRiverRocks(THREE, strips, { dams: n, release, shared, textures, night, inLake }) : null;
 	if (boulders) group.add(boulders.mesh);
 
 	// The strips stand still whatever the month: the shader fills the channel to the month's release.

@@ -129,6 +129,9 @@ const FRAG = `
 	}
 	vec3 landLight(vec3 n, float shade) {
 		vec3 amb = mix(uSkyHorizon, uSkyTop, 0.45) * mix(0.5, 1.3, uNight) * (0.75 + 0.25 * n.y);
+		// Light off the open sky is whiter than the sky's own colour, which matters at sunrise and sunset.
+		float lowSun = (1.0 - smoothstep(0.2, 0.55, uSunDir.y)) * (1.0 - uNight);
+		amb = mix(amb, vec3(dot(amb, vec3(0.3, 0.55, 0.15))), 0.4) * (1.2 + 1.1 * lowSun);
 		return amb + uSunColor * mix(1.5, 0.95, uNight) * max(dot(n, uSunDir), 0.0) * shade;
 	}
 
@@ -194,14 +197,16 @@ const FRAG = `
 		float k = 0.22;
 		float blend = clamp(0.5 + 0.5 * (depth - dOther) / k, 0.0, 1.0);
 		if (vJoin.x < 2.5) depth = mix(dOther, depth, blend) + k * blend * (1.0 - blend);
-		depth = mix(depth, 1.0, chute);
+		// Below its concrete a spillway runs in a stony channel of its own making.
+		float lined = chute * (1.0 - runOut);
+		depth = mix(depth, 1.0, lined);
 		vec4 grain = texture2D(uNoise, vWorld.xz * 0.9);
 		// The edge of the water follows the stones, and laps in and out a little.
 		float lap = (grain.b - 0.5) * 0.09 + (grain.r - 0.5) * 0.07 + sin(uTime * 1.1 + gAlong * 5.0 + s * 3.0) * 0.006;
 		float d = depth + lap * relief;
 		float aa = max(fwidth(d), 0.004);
 		float wet = smoothstep(-aa, aa, d);
-		wet = mix(max(wet, chute), 1.0, far);
+		wet = mix(max(wet, lined), 1.0, far);
 
 		// ---- Water
 		// Speed: quick in the thread and over riffles, slack at the edges. Two copies of each pattern
@@ -262,10 +267,13 @@ const FRAG = `
 		// It boils up in patches that ride down with the water.
 		float boil = mix(texture2D(uNoise, m0 * vec2(0.24, 0.4)).r, texture2D(uNoise, m1 * vec2(0.24, 0.4)).r, swap);
 		white *= 0.3 + 1.4 * smoothstep(0.2, 0.75, boil);
-		white = mix(white, 0.62 + 0.3 * smoothstep(0.35, 0.7, texture2D(uNoise, vec2(gAlong * 0.15 - uTime * 0.7, x * 1.4)).a), chute);
+		// Down the chute: glassy and dark over the crest, then streaks of air that take over the sheet.
+		float streak = smoothstep(0.3, 0.75, texture2D(uNoise, vec2(gAlong * 0.12 - uTime * 0.55, x * 1.7)).a);
+		white = mix(white, 0.08 + 0.62 * smoothstep(0.3, 5.0, gAlong) * (0.45 + 0.75 * streak), lined);
+		white += runOut * (0.3 + 0.35 * boil) * smoothstep(0.0, 0.3, d);
 		white = clamp(white, 0.0, 0.92);
 		if (white > 0.015) {
-			vec2 fs = mix(vec2(0.95, 1.7), vec2(0.35, 1.9), chute);
+			vec2 fs = mix(vec2(0.95, 1.7), vec2(0.3, 2.3), chute);
 			vec4 f0 = texture2D(uNoise, m0 * fs);
 			vec4 f1 = texture2D(uNoise, m1 * fs);
 			float lace = mix(f0.g, f1.g, swap);
@@ -324,11 +332,11 @@ const FRAG = `
 		float thin = smoothstep(0.02, 0.36, rim + (tuft.r - 0.5) * 0.3);
 		float margin = mix(thin * (0.35 + 0.65 * grassy), 1.0, smoothstep(-0.5, -0.12, z));
 		margin *= smoothstep(0.0, 0.08, rim);
-		float edge = mix(mix(margin, 1.0, wet), 1.0 - smoothstep(0.97, 1.0, abs(side)), chute);
+		float edge = mix(mix(margin, 1.0, wet), 1.0 - smoothstep(0.97, 1.0, abs(side)), lined);
 		// The river that joins another gives way to the bigger one's current.
 		edge *= 1.0 - vJoin.z * relief * max(smoothstep(-0.02, 0.3, dOther), smoothstep(0.05, -0.05, vJoin.x));
 		edge = mix(edge, 1.0 - smoothstep(0.55, 0.8, abs(side)), far);
-		float ends = kind < 0.5 ? (vEnds.x > 1500.0 ? smoothstep(2000.0, 2001.0, vEnds.x) : smoothstep(0.0, 12.0, vEnds.x)) : kind < 1.5 ? smoothstep(0.0, 5.0, gAlong) : kind > 2.5 ? smoothstep(0.0, vEnds.y < -2.0 ? 2.4 : 0.6, gAlong) : 1.0;
+		float ends = kind < 0.5 ? (vEnds.x > 1500.0 ? smoothstep(2000.0, 2001.0, vEnds.x) : smoothstep(0.0, 12.0, vEnds.x)) : kind < 1.5 ? smoothstep(0.0, 5.0, gAlong) : kind > 2.5 ? smoothstep(0.0, vEnds.y < -2.0 ? 2.4 : 0.6, gAlong) : smoothstep(0.0, 1.4, vEnds.x);
 		float chuteA = max(clamp(rel * 1.5, 0.0, 1.0), runOut * 0.9 * smoothstep(0.0, 0.4, vEnds.y));
 		float a = edge * ends * mainFade * inLake * mix(1.0, chuteA, chute);
 		if (a < 0.004) discard;

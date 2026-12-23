@@ -185,7 +185,7 @@ const FRAG = `
 		// banks keep a low lake browner, most of all in its shallows.
 		float silt = clamp(0.12 + 0.75 * drawn + (slow.g - 0.5) * 0.25, 0.0, 1.0);
 		vec3 through = exp(-max(depth, 0.0) * mix(vec3(7.0, 3.4, 4.4), vec3(9.0, 7.0, 10.0), silt));
-		vec3 deep = mix(vec3(0.006, 0.026, 0.036), vec3(0.018, 0.04, 0.038), silt);
+		vec3 deep = mix(vec3(0.007, 0.034, 0.05), vec3(0.021, 0.048, 0.05), silt);
 		vec3 shelf = mix(vec3(0.03, 0.07, 0.055), vec3(0.075, 0.08, 0.045), silt);
 		vec3 own = mix(shelf, deep, 1.0 - exp(-max(depth, 0.0) * mix(2.2, 1.3, silt)));
 		own *= 0.84 + 0.25 * (slow.b - 0.5) + 0.34 * gust;

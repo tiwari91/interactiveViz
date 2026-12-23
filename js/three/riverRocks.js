@@ -65,9 +65,9 @@ const FRAG = `
 		#include <encodings_fragment>
 	}`;
 
-// strips: the rivers of outflow.js with their rows' shape (halves, thread, riffle, fall); sample: the
-// height of the water at a point. Returns the boulders for riparian.js and the wakes' mesh.
-export function createRiverRocks(THREE, strips, { dams, release, shared, textures, night }) {
+// strips: the rivers of outflow.js with their rows' shape (halves, thread, riffle, fall), each with
+// sample(x, z), the height of its water; inLake(x, z): ground some lake covers when it is full. Returns the boulders for riparian.js and the wakes' mesh.
+export function createRiverRocks(THREE, strips, { dams, release, shared, textures, night, inLake }) {
 	const rocks = [];
 	const wakes = [];
 	for (const st of strips) {
@@ -89,6 +89,7 @@ export function createRiverRocks(THREE, strips, { dams, release, shared, texture
 				const slip = (g(3) - 0.5) * 0.3;
 				const x = st.centre[i][0] + sx * side * half + sz * slip;
 				const z = st.centre[i][2] + sz * side * half - sx * slip;
+				if (inLake(x, z)) continue;
 				const y = st.sample(x, z, st.centre[i][1]) + 0.03;
 				const size = (0.02 + 0.062 * Math.pow(g(4), 2.4)) * Math.min(1, 0.45 + half / (full * 1.2)) * (1 + 0.5 * rapid);
 				rocks.push({ x, y, z, size, turn: g(5) * 6.28, tone: g(6) });

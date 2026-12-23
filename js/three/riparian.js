@@ -436,18 +436,18 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 	};
 
 	// River banks, nearest the dams first, so every river gets its trees before the budget runs out.
-	for (const p of outflow.bankPoints(high ? 0.8 : 1.2).sort((a, b) => a.along - b.along)) {
+	for (const p of outflow.bankPoints(high ? 0.5 : 1.2).sort((a, b) => a.along - b.along)) {
 		for (const side of [ -1, 1 ]) {
 			// Gaps: stretches of each bank (different on the two sides) carry no trees at all,
 			// others are thick; the count per step varies so nothing lines up in rows.
 			const cover = fbm(p.x * 0.14 + side * 13.7, p.z * 0.14 - side * 5.3, 3);
 			// Squared distribution: most trees stand right at the water's edge.
 			const t = rnd();
-			const off = p.half * (0.66 + t * t * 0.7) + 0.05 + t * 0.4;
+			const off = p.half * (0.66 + t * t * 0.55) + 0.05 + t * 0.3;
 			const along = (rnd() - 0.5) * 0.8;
 			const x = p.x + p.sx * off * side + p.sz * along;
 			const z = p.z + p.sz * off * side - p.sx * along;
-			if (cover < 0.32 || openGround(x, z) === null) continue;
+			if (cover < (high ? 0.27 : 0.32) || openGround(x, z) === null) continue;
 			const g = groundOf(x, z);
 			// The river waters its own banks, so they carry trees even across bare valley ground.
 			if (g.corridor) g.veg = Math.max(g.veg, 0.3);
@@ -456,9 +456,9 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 				continue;
 			}
 			g.region = regionAt(x, z);
-			const thick = smoothstep(0.3, 0.6, cover) * (0.35 + rnd() * 0.9);
+			const thick = smoothstep(high ? 0.22 : 0.3, high ? 0.5 : 0.6, cover) * (0.35 + rnd() * 0.9);
 			const southern = g.region === "socal";
-			grove("bank", x, z, Math.round((high ? 14 : 2.5) * thick * (southern ? 0.45 : 1)), 0.3 + 0.35 * rnd(), g, t < 0.6, Math.round((high ? 3 : 1) * rnd() * (southern ? 2 : 1)));
+			grove("bank", x, z, Math.round((high ? 10 : 2.5) * thick * (southern ? 0.45 : 1)), 0.3 + 0.35 * rnd(), g, t < 0.6, Math.round((high ? 3 : 1) * rnd() * (southern ? 2 : 1)));
 			if (rnd() < 0.3 && plan.rock < maxRocks) {
 				const o = p.half * (0.7 + rnd() * 0.15) * side;
 				const [ rx, rz ] = [ p.x + p.sx * o, p.z + p.sz * o ];

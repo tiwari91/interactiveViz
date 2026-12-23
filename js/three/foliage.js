@@ -152,7 +152,7 @@ export function leafyTree(THREE, { lobes, squash = 0.85, trunk, crown, seed = 1,
 				// Darker low down and toward the middle of the crown.
 				const t = Math.max(0, Math.min(1, (p[1] - low) / (high - low)));
 				const outward = Math.min(1, Math.hypot(p[0] - mid[0], p[2] - mid[2]) / 0.45);
-				const s = (0.5 + 0.75 * t) * (0.75 + 0.3 * outward) * 1.5;
+				const s = (0.5 + 0.75 * t) * (0.75 + 0.3 * outward) * 0.72;
 				return crown.map((v) => v * s);
 			});
 		}
@@ -161,7 +161,7 @@ export function leafyTree(THREE, { lobes, squash = 0.85, trunk, crown, seed = 1,
 }
 
 // A conifer: whorls of drooping boughs up a straight trunk, shorter toward the tip.
-export function needleTree(THREE, { height = 1.62, crown, seed = 3, whorls = 9 }) {
+export function needleTree(THREE, { height = 1.62, crown, seed = 3, whorls = 10 }) {
 	const B = builder();
 	B.trunk(0.05, 0.012, height * 0.96, [ 0.07, 0.045, 0.03 ]);
 	for (let w = 0; w < whorls; w++) {
@@ -174,14 +174,16 @@ export function needleTree(THREE, { height = 1.62, crown, seed = 3, whorls = 9 }
 			const [ c, s ] = [ Math.cos(a), Math.sin(a) ];
 			const long = reach * (0.8 + 0.4 * hash2(w + seed, k + 20));
 			const droop = -0.32 * long + 0.1 * t;
-			const wide = long * 0.62;
-			const at = (i, j) => [ c * long * i - s * wide * j, y + droop * i * i + 0.03 * Math.abs(j), s * long * i + c * wide * j ];
+			const wide = long * 0.72;
+			// Every bough hangs over to one side or the other, so the tree is full from the side as well as from above.
+			const roll = (k + w) % 2 ? 0.75 : -0.75;
+			const at = (i, j) => [ c * long * i - s * wide * 0.75 * j, y + droop * i * i + roll * wide * j, s * long * i + c * wide * 0.75 * j ];
 			B.quad([ at(0.02, -1), at(1, -1), at(1, 1), at(0.02, 1) ], BOUGH, (p) => {
 				const l = Math.hypot(p[0], 0.35, p[2]);
 				return [ p[0] / l, 0.35 / l, p[2] / l ];
 			}, (p) => {
 				const out = Math.min(1, Math.hypot(p[0], p[2]) / (reach + 0.02));
-				return crown.map((v) => v * (0.45 + 0.75 * out) * (0.75 + 0.45 * t) * 1.6);
+				return crown.map((v) => v * (0.45 + 0.75 * out) * (0.75 + 0.45 * t) * 0.95);
 			});
 		}
 	}

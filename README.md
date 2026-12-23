@@ -27,11 +27,11 @@ The original 2016 page is kept, unchanged apart from data paths, in [`legacy/`](
   valley fields to Sierra rock and snow, browning as statewide storage falls. Each reservoir is a lake carved into
   the terrain: its water level comes from a volume table of the basin, so a low reservoir shrinks and exposes red-brown
   "bathtub ring" banks, with a thin dark damp band just above this month's waterline. Water colour close up follows
-  the depth over the lake's own bed (pale green shallows, dark blue basins). Every dam visibly releases water: an animated tailrace runs from the outlet down the canyon into the
-  river, with mist at the base, its width, speed and foam set by the same release value as the dam's sound.
+  the depth over the lake's own bed (clear shallows over sand, dark blue-green basins, browner when the lake is low). On High quality the hills are mirrored in it, wind patches roughen it, and a low lake shows the steps its shore cut on the way down. Every dam visibly releases water: an animated tailrace runs from the outlet down the canyon into the
+  river, with low spray at the base, its width, speed and foam set by the same release value as the dam's sound.
   A dam sits at each outlet (concrete arch, gravity or gravity-arch walls with gated
   spillways, or earth/rockfill embankments with abutment chutes, plus a powerhouse), with white water when it
-  releases or spills. Rivers run downhill on the terrain in cut banks with bends and gravel bars, and join where they meet: an inflow into each lake and an outflow below each dam (the water's width still follows the release). Trees grow in groves by the water, on north-facing slopes and in hollows; like the dams they are drawn larger than life so they can be seen, but well below dam size, and they fade out with distance. From the state view the main Central Valley rivers, the Delta's main channels, and the California Aqueduct (with its West and East branches to Pyramid, Castaic and Perris) and Delta-Mendota Canal are drawn as a faint glowing layer from approximate waypoints; it fades out close up. The aqueduct line passes San Luis Reservoir, which is not one of the tracked reservoirs. The 2016 gauge-to-reservoir relationships are data, so they are drawn as dashed arcs (hidden until you hover a reservoir or turn on Gauge links).
+  releases or spills. Rivers run downhill on the terrain in a channel with a deep thread, gravel bars on the inside of bends, riffles, pools and stepped rapids where it is steep. The month's release fills that channel, so a drought month leaves a thin stream in a wide gravel bed. Rivers join as one sheet of water where they meet: an inflow into each lake and an outflow below each dam (the water's width still follows the release). Trees grow in groves by the water, on north-facing slopes and in hollows; like the dams they are drawn larger than life so they can be seen, but well below dam size, and they fade out with distance. From the state view the main Central Valley rivers, the Delta's main channels, and the California Aqueduct (with its West and East branches to Pyramid, Castaic and Perris) and Delta-Mendota Canal are drawn as a faint glowing layer from approximate waypoints; it fades out close up. The aqueduct line passes San Luis Reservoir, which is not one of the tracked reservoirs. The 2016 gauge-to-reservoir relationships are data, so they are drawn as dashed arcs (hidden until you hover a reservoir or turn on Gauge links).
   The drought front (sand wash round lakes far below average, teal wash round refilling ones) is a map mark for the wide views: it fades out as you fly in to a lake, so the land there shows its own colours. Land outside California is muted and darker.
   Animated lakes and ocean, sky with Day / Golden hour / Night, fly-to on click with a detail card and
   sparkline, labels that give way with distance (the text keeps full contrast; only its backing plate fades). Names, the
@@ -60,6 +60,12 @@ The original 2016 page is kept, unchanged apart from data paths, in [`legacy/`](
   for both views. Light/dark theme, works on phones.
 - Bugs fixed from 2016: swapped width/height that clipped the map, random stream shapes that changed on every
   redraw, Clear Lake listed twice, one link row with the wrong station name, and the date label showing an array.
+
+### River bed photos
+
+The stones under the rivers (High quality) are two photo textures from [Poly Haven](https://polyhaven.com), shrunk to
+512 pixels, both **CC0** (public domain): `assets/river/pebbles.jpg` from "Ganges River Pebbles" and
+`assets/river/gravel.jpg` from "River Small Rocks". Every other water, foam and leaf texture is drawn by the page.
 
 ## Data
 

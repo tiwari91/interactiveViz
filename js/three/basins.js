@@ -9,8 +9,8 @@ const LAKE_DIRECTION = { ISB: [ 0.05, 0.04 ], COY: [ 0.02, 0.03 ], WSN: [ 0.05, 
 // Where the canyon below a dam ends (length, sideways), for the few whose best-looking end by the
 // search in makeBasin leaves the river in a hollow a little further on.
 const CANYON_END = {
-	SHA: [ 12, 2 ], CLE: [ 8, 3 ], DNP: [ 12, 1 ], ALM: [ 12, 1 ], MIL: [ 12, -2 ], UNV: [ 12, 0 ], CHV: [ 12, -1 ],
-	INV: [ 10.5, 3 ], TRM: [ 9, 0 ], BLB: [ 12, -4 ], SLS: [ 12, 2 ], COY: [ 12, 3 ],
+	SHA: [ 12, 2 ], CLE: [ 8, 3 ], DNP: [ 12, 1 ], NML: [ 12, -1.5 ], ALM: [ 12, 1 ], MIL: [ 12, -2 ], UNV: [ 12, 0 ], CHV: [ 12, -1 ],
+	INV: [ 10.5, 3 ], TRM: [ 9, 0 ], ISB: [ 12, -3 ], BLB: [ 12, -4 ], SLS: [ 12, 2 ], COY: [ 12, 3 ],
 };
 const DAM_U = 0.82; // dam sits this many half-lengths downstream of the lake centre
 // The vertical scale of the close view (view3d.js) the dams are proportioned for: at that scale a

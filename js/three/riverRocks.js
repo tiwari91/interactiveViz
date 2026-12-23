@@ -72,7 +72,7 @@ export function createRiverRocks(THREE, strips, { dams, release, shared, texture
 	const rocks = [];
 	const wakes = [];
 	for (const st of strips) {
-		if (st.kind > 1) continue;
+		if (st.kind > 1 || st.calm) continue;
 		const full = widthFor(st.kind, 1);
 		for (let i = 2; i < st.rows - 2; i++) {
 			const d = st.alongs[i];

@@ -37,10 +37,15 @@ export function createLabels(THREE, container, basins, maxCap) {
 	document.fonts?.ready.then(() => items.forEach((it) => (it.w = 0)));
 	const seen = new THREE.Matrix4();
 	let movedAt = -Infinity;
+	// Where each lake's label goes, when not at the lake as the state map draws it (site.js).
+	let placeOf = null;
 	let rested = false;
 
 	return {
 		layer,
+		setPlaces(fn) {
+			placeOf = fn;
+		},
 		setValues(dateIndex) {
 			for (const it of items) {
 				const r = it.b.r;
@@ -82,7 +87,8 @@ export function createLabels(THREE, container, basins, maxCap) {
 			const reach = near < 400 ? near * 4 + 80 : Infinity;
 			const shown = [];
 			for (const it of items) {
-				v.set(it.b.cx, it.b.P * yScale + 2.2 * Math.max(0.5, yScale), it.b.cz);
+				if (placeOf) v.set(...placeOf(it.b));
+				else v.set(it.b.cx, it.b.P * yScale + 2.2 * Math.max(0.5, yScale), it.b.cz);
 				const dist = v.distanceTo(cam);
 				const isActive = it.b.r.id === active;
 				let hide = !isActive && dist > reach;

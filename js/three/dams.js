@@ -4,7 +4,7 @@
 // heights are world units at the close view's vertical scale (CLOSE_V), so what is square there is
 // square in life. Everything big is one merged mesh; rails, lamps, hoists, yards and roads are a
 // second mesh per dam, built and drawn only close up on High quality.
-import { bulgeOf, damTypeOf, isConcrete, structureOf } from "./damTypes.js";
+import { damTypeOf, isConcrete, structureOf } from "./damTypes.js";
 import { CLOSE_V } from "./basins.js";
 import { damMaterial, MAT, photoTextures } from "./damMaterials.js";
 import { fbm, hash2 } from "./world.js";
@@ -169,7 +169,7 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 	const hw = bs.dam.halfWidth;
 	const crest = bs.dam.crest;
 	const u0 = bs.dam.u;
-	const bulge = bulgeOf(r);
+	const { bulge } = bs.dam;
 	const base = bs.floorAt(run);
 	const q = (crest - base) * CLOSE_V; // height over the river, close-view units
 	const m = Math.max(0.05, Math.min(0.1, q / 13)); // about 15 m: what small parts are sized by

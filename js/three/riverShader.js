@@ -18,8 +18,9 @@ const WIDTH_GLSL = `
 		return kind < 0.5 ? 0.13 + 1.05 * rel : kind < 1.5 ? 0.3 + 0.25 * rel : kind < 2.5 ? 1.0 : 0.7 + 0.9 * rel;
 	}
 	// How full the channel is, 0..1: the level at which the water is as wide as the release makes it.
+	// (BRIM: a river that a smaller dam downstream holds at one level, see site.js)
 	float stageOf(float kind, float rel) {
-		return 0.045 * step(0.001, rel) + 0.955 * pow(widthFor(kind, rel) / widthFor(kind, 1.0), 1.9);
+		return max(kind < 0.5 ? BRIM : 0.0, 0.045 * step(0.001, rel) + 0.955 * pow(widthFor(kind, rel) / widthFor(kind, 1.0), 1.9));
 	}`;
 
 const VERT = `
@@ -359,8 +360,8 @@ const FRAG = `
 		#include <encodings_fragment>
 	}`;
 
-export function riverMaterial(THREE, { dams, high, shared, textures, release, spill, level, night }) {
-	const fill = (glsl) => glsl.replace(/\bDAMS\b/g, String(dams));
+export function riverMaterial(THREE, { brim = 0, dams, high, shared, textures, release, spill, level, night }) {
+	const fill = (glsl) => glsl.replace(/\bDAMS\b/g, String(dams)).replace(/\bBRIM\b/g, brim.toFixed(2));
 	const own = {
 		uTime: shared.uTime,
 		uFogColor: shared.uFogColor,

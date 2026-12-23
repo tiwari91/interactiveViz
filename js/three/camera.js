@@ -13,7 +13,7 @@ export function poseOf(THREE, camera, controls) {
 	return { target: controls.target.toArray(), dist, polar: Math.acos(off.y / dist), az: Math.atan2(off.x, off.z) };
 }
 
-function lerpPose(a, b, t) {
+export function lerpPose(a, b, t) {
 	let da = b.az - a.az;
 	while (da > Math.PI) da -= Math.PI * 2;
 	while (da < -Math.PI) da += Math.PI * 2;
@@ -27,15 +27,16 @@ function lerpPose(a, b, t) {
 
 // Returns a per-frame stepper; true when finished. The destination can be a function, asked again
 // every frame: the state view moves when the stage changes size during the flight.
-export function flyTo(THREE, camera, controls, dest, duration = 1400) {
+// how: "in" (gathers speed and ends moving) or "out" (starts moving and settles), for the two halves of a flight.
+export function flyTo(THREE, camera, controls, dest, duration = 1400, how = "") {
 	const from = poseOf(THREE, camera, controls);
 	const start = performance.now();
 	return (now) => {
 		const to = typeof dest === "function" ? dest() : dest;
 		const t = Math.min(1, (now - start) / duration);
-		const p = lerpPose(from, to, ease(t));
+		const p = lerpPose(from, to, how === "in" ? t * t : how === "out" ? 1 - (1 - t) * (1 - t) : ease(t));
 		// Lift a little mid-flight so long moves arc over the terrain.
-		p.dist *= 1 + Math.sin(Math.PI * t) * 0.25 * Math.min(1, Math.abs(from.dist - to.dist) / to.dist + 0.3);
+		if (!how) p.dist *= 1 + Math.sin(Math.PI * t) * 0.25 * Math.min(1, Math.abs(from.dist - to.dist) / to.dist + 0.3);
 		controls.target.set(...p.target);
 		camera.position.copy(poseToPosition(THREE, p));
 		return t >= 1;

@@ -226,7 +226,7 @@ function rowShapes(strips, count, surface) {
 			const thread = clamp(-0.55 * mean(raw, i - 2, 4) + 0.13 * Math.sin(d * 0.55 / Math.max(0.4, half) + seed) + 0.06 * Math.sin(d * 1.31 + seed * 2), -0.34, 0.34);
 			// Riffles come every few river widths, between the bends, longer and stronger where it falls faster.
 			const beat = Math.sin(d * 0.95 / Math.max(0.45, half) + seed * 1.7) + 0.5 * Math.sin(d * 0.41 + seed);
-			const riffle = clamp((beat - 0.35) * 0.75 + mean(fallAt, i, 3) * 2.2, 0, 1) * (st.kind === KIND.MAIN ? 0.45 : 1) * (1 - 0.6 * Math.min(1, Math.abs(bend) * 2));
+			const riffle = clamp((beat - 0.35) * 0.75 + mean(fallAt, i, 3) * 2.2, 0, 1) * (st.kind === KIND.MAIN ? 0.45 : st.calm ? 0.1 : 1) * (1 - 0.6 * Math.min(1, Math.abs(bend) * 2));
 			// (The land's relief close up, where this is seen, is drawn at about a third of its overview height.)
 			const hills = [ -1, 1 ].map((side) => {
 				const [ sx, sz ] = st.frames[i];
@@ -273,7 +273,9 @@ function stripHalves(st) {
 
 // drawnGround(x, z): height of the ground as drawn near the lakes (its triangles), or null elsewhere;
 // textures: from waterTextures.js.
-export function createOutflow(THREE, basins, dams, world, shared, quality, { textures, drawnGround = () => null } = {}) {
+// given: a real course for the river below the dam and for the rivers that show on the lake's bare bed, each
+// a list of [x, z] ({ out, in: [...] }), where the land is surveyed (site.js); nothing is searched for then.
+export function createOutflow(THREE, basins, dams, world, shared, quality, { textures, drawnGround = () => null, given = null } = {}) {
 	const list = basins.basins;
 	const n = list.length;
 	const router = createRouter(basins, world);
@@ -310,7 +312,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	const ONWARD_MAX = 140;
 	const stemGrid = new Map();
 	const stemPts = [];
-	const stems = stemLines(world);
+	const stems = given ? [] : stemLines(world);
 	for (const line of stems) {
 		for (const p of line) {
 			p.reach = STEM_REACH[line.name] ?? Infinity;
@@ -676,7 +678,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		return -1;
 	}
 	// Smoothing radius: about one cell of the elevation grid (finer grid at high quality).
-	const SMOOTH = quality === "low" ? 2.2 : 2;
+	const SMOOTH = given ? 0.4 : quality === "low" ? 2.2 : 2;
 	const order = list.map((_, i) => i).sort((a, b) => list[b].r.capacity - list[a].r.capacity);
 	for (const di of order) {
 		const b = list[di];
@@ -689,9 +691,8 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		const from = info.routeFrom ?? foot;
 		const fromU = info.routeU ?? info.toeU;
 		const toe = fromU <= b.dam.u - 0.6 ? from : b.toWorld(b.dam.u - 0.6, b.toLocal(...from)[1]);
-		const raw0 = router.downhill(toe, [ -b.eu[0], -b.eu[1] ], 24 + b.Lu * 2.4, { avoid: b });
-		const pts = throughCanyon(toe, b, ontoOwnStem(toe, b) ?? onward(raw0, b));
-		let seq = router.drape(pts);
+		const search = () => throughCanyon(toe, b, ontoOwnStem(toe, b) ?? onward(router.downhill(toe, [ -b.eu[0], -b.eu[1] ], 24 + b.Lu * 2.4, { avoid: b }), b));
+		let seq = given ? given.out.map(([ x, z ]) => [ x, ground(x, z), z ]) : router.drape(search());
 		// The river itself leaves from the foot of the face as it shows, running straight (never
 		// below where it starts) to where the search began.
 		if (Math.hypot(toe[0] - foot[0], toe[1] - foot[1]) > 0.005 && seq.length) {
@@ -771,7 +772,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	// Inflow of each lake: traced from its upstream shore up the valley floor (lowest ground that
 	// never drops going upstream, so the river never climbs going down), then carried from the shore
 	// across the lake bed toward the dam, so it meets the water at any level.
-	const inSeqs = list.map((b) => smoothCourse(router.drape(intoBed(upValley(b, b.Lu * 1.6 + 12), b)), ground, { radius: SMOOTH, climb: CLIMB * 0.97 }));
+	const inSeqs = given ? [ [] ] : list.map((b) => smoothCourse(router.drape(intoBed(upValley(b, b.Lu * 1.6 + 12), b)), ground, { radius: SMOOTH, climb: CLIMB * 0.97 }));
 	// A lake fed by the river of the dam just above it (Camanche by Pardee) has that river for its
 	// inflow: a second one would have to come round the end of that dam.
 	inSeqs.forEach((seq, i) => {
@@ -908,7 +909,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			// back up over a rise (the grid's ridges are too coarse to show where it really goes), fades
 			// out on that flat instead of climbing round a square corner.
 			if (!joins[di] && !nearStem(seq[seq.length - 1][0], seq[seq.length - 1][2], 1.6) && !lakeAt(seq[seq.length - 1][0], seq[seq.length - 1][2], b, 1.4) && !atSea(seq[seq.length - 1][0], seq[seq.length - 1][2])) {
-				const cut = sharpLow(seq);
+				const cut = given ? -1 : sharpLow(seq);
 				// Rivers that join this one must all join above the cut.
 				const joinAt = (sq) => {
 					const e = sq[sq.length - 1];
@@ -922,7 +923,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			}
 			// One that would still fade out on a slope with lower ground beside it stops a little sooner,
 			// at the last place the ground levels out or holds the water.
-			if (!joins[di] && !list.some((o, oi) => joins[oi] === b.r.id)) {
+			if (!given && !joins[di] && !list.some((o, oi) => joins[oi] === b.r.id)) {
 				const [ x, , z ] = seq[seq.length - 1];
 				if (!nearStem(x, z, 1.6) && !lakeAt(x, z, b, 1.4) && !atSea(x, z)) {
 					let k = seq.length - 1;
@@ -945,10 +946,10 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			const dwindle = ending === "fade" ? (d) => 0.06 + 0.94 * smooth(0, 14, total - d) : () => 1;
 			// (at least as wide as the water that falls over a concrete dam's crest)
 			const foot = Math.max(0.55, Math.min(1.2, (info.sheetHalf ?? 0) / sc));
-			const shape = (i, d) => sc * (foot + (1 - foot) * smooth(0, 3, d)) * (1 - 0.5 * smooth(5, 16, d)) * dwindle(d);
+			const shape = given ? (i, d) => 0.47 * dwindle(d) : (i, d) => sc * (foot + (1 - foot) * smooth(0, 3, d)) * (1 - 0.5 * smooth(5, 16, d)) * dwindle(d);
 			const [ ax, az ] = [ seq[4][0] - seq[0][0], seq[4][2] - seq[0][2] ];
 			const out0 = [ ax / Math.hypot(ax, az), az / Math.hypot(ax, az) ];
-			strips.push({ ...st, kind: KIND.OUTFLOW, dam: di, taper: [ false, ending === "fade" ], centre: seq, shape, sample: (x, z, y) => {
+			strips.push({ ...st, calm: Boolean(given), kind: KIND.OUTFLOW, dam: di, taper: [ false, ending === "fade" ], centre: seq, shape, sample: (x, z, y) => {
 				// At the foot of the dam the water is level from bank to bank and lies on the true ground,
 				// where the wall's toe was set.
 				const own = router.surface(x, z) + router.OFFSET;
@@ -962,6 +963,10 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			if (next) into[di] = next.r.id;
 		}
 
+		for (const line of given?.in ?? []) {
+			const seq = smoothCourse(line.map(([ x, z ]) => [ x, ground(x, z), z ]), ground, { radius: SMOOTH });
+			strips.push({ ...stripGeometry(seq, out, { dam: di, kind: KIND.INFLOW, weight: 0 }), kind: KIND.INFLOW, dam: di, centre: seq, shape: () => 0.8, sample: drawn });
+		}
 		const inSeq = inSeqs[di];
 		if (inSeq.length > 6) {
 			const st = stripGeometry(inSeq, out, { dam: di, kind: KIND.INFLOW, weight: weightOf(b) });
@@ -1187,7 +1192,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	const levelU = new Array(n).fill(-100);
 	const spill = new Array(n).fill(0);
 	const night = { value: 0 };
-	const ribbonMat = riverMaterial(THREE, { dams: n, high: quality === "high", shared, textures, release, spill, level: levelU, night });
+	const ribbonMat = riverMaterial(THREE, { brim: given ? 0.88 : 0, dams: n, high: quality === "high", shared, textures, release, spill, level: levelU, night });
 	const ribbon = new THREE.Mesh(geom, ribbonMat);
 	ribbon.renderOrder = 4;
 	ribbon.frustumCulled = false;

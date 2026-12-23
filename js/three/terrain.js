@@ -9,7 +9,7 @@ const smoothstep = (a, b, x) => {
 	return t * t * (3 - 2 * t);
 };
 
-function palette(THREE) {
+export function palette(THREE) {
 	const c = (hex) => new THREE.Color(hex);
 	return {
 		beach: c(0xd9c9a3),
@@ -50,7 +50,7 @@ export function vegetation(m, slopeY, lon, lat) {
 }
 
 // Colour for natural terrain; writes linear RGB into out (wet) and outDry.
-function shadeTerrain(P, m, slopeY, lon, lat, nz, inCA, out, outDry) {
+export function shadeTerrain(P, m, slopeY, lon, lat, nz, inCA, out, outDry) {
 	const tmp = out;
 	const dry = outDry;
 	if (m <= 3 && inCA < 0.97) {
@@ -140,10 +140,12 @@ export function detailTexture(THREE, size = 256) {
 	return tex;
 }
 
-function material(THREE, uniforms, photo) {
+// real: ground drawn at its true scale (site.js), where nothing is farmed and no map marks are drawn.
+export function material(THREE, uniforms, photo, { real = false } = {}) {
 	const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 });
 	const high = Boolean(uniforms.uClose.value);
 	if (high) mat.defines = { ...mat.defines, PHOTO: "" };
+	if (real) mat.defines = { ...mat.defines, REAL: "" };
 	mat.onBeforeCompile = (shader) => {
 		shader.uniforms.uDry = uniforms.uDry;
 		shader.uniforms.uDetail = uniforms.uDetail;
@@ -238,7 +240,11 @@ vec3 detailOf(sampler2D t, float k, float o) { return tri(t, k, o).rgb / max(tex
 		vec4 d4 = texture2D(uDetail, vWPos.xz * 0.023 + 0.13);
 		float scrubN = d2.g * 0.45 + d4.r * 0.25 + d3.r * 0.3;
 		// The flat valley floor is farmland, not scrub: rectangular fields instead.
-		float valley = smoothstep(1.2, 0.8, vLY) * (1.0 - smoothstep(0.02, 0.06, slope)) * (1.0 - vBare);
+		#ifdef REAL
+			float valley = 0.0;
+		#else
+			float valley = smoothstep(1.2, 0.8, vLY) * (1.0 - smoothstep(0.02, 0.06, slope)) * (1.0 - vBare);
+		#endif
 		float patchNear = 1.0 - smoothstep(90.0, 260.0, dist);
 		float scrub = smoothstep(0.44, 0.6, scrubN) * veg * (1.0 - valley) * (0.35 + 0.65 * patchNear);
 		float clumps = smoothstep(0.3, 0.7, gD1.a + gD1.g * 0.5);

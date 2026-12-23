@@ -26,6 +26,8 @@ import { createControls3D } from "./three/controls3d.js";
 import { getQuality, saveQuality } from "./three/quality.js";
 import { createPulses } from "./three/pulses.js";
 import { createSnow } from "./three/snow.js";
+import { REAL_LAND } from "./three/siteLand.js";
+import { createSite } from "./three/site.js";
 import { currentTheme } from "./theme.js";
 
 const d3 = window.d3;
@@ -223,7 +225,10 @@ export function createView3D(container, data, store, tooltip, audio) {
 		}
 		let vScale = 1;
 		const NEAR_EXAG = 2.94;
-		const scaleFor = (d) => {
+		// The real land round one dam (three/site.js), while it is what is shown; else null.
+		let site = null;
+		const scaleFor = (d) => (site ? site.scale : stateScale(d));
+		const stateScale = (d) => {
 			const t = Math.min(1, Math.max(0, (Math.log(d) - Math.log(9)) / (Math.log(320) - Math.log(9))));
 			return (NEAR_EXAG + (EXAGGERATION - NEAR_EXAG) * t * t * (3 - 2 * t)) / EXAGGERATION;
 		};
@@ -231,7 +236,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		function fitScale() {
 			const d = sc.camera.position.distanceTo(sc.controls.target);
 			const k = scaleFor(d);
-			if (Math.abs(k - vScale) < 1e-4) return;
+			if (site || Math.abs(k - vScale) < 1e-4) return;
 			const r = k / vScale;
 			sc.controls.target.y *= r;
 			sc.camera.position.y *= r;
@@ -241,6 +246,9 @@ export function createView3D(container, data, store, tooltip, audio) {
 			// scale was chosen for, so one rescale settles it.
 			fitOff.copy(sc.camera.position).sub(sc.controls.target).setLength(d);
 			sc.camera.position.copy(sc.controls.target).add(fitOff);
+			setScale(k);
+		}
+		function setScale(k) {
 			vScale = k;
 			land.scale.y = k;
 			land.updateMatrixWorld(true);
@@ -268,6 +276,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		let target = s0;
 		let fxLevel = 0;
 		const presetParts = { sky, sun: sc.sun, hemi: sc.hemi, scene: sc.scene, water: shared, lakes, ocean, terrain };
+		const sites = new Map(); // id: the land once made, { loading: true } before, { failed: true }
 		const usePreset = (name) => {
 			const p = applyPreset(name, presetParts);
 			sc.updateEnv(sky.mesh, p.env);
@@ -280,6 +289,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			snow.setNight(nightV);
 			mainRivers.setNight(nightV);
 			applyWeatherFor(store.get().dateIndex, name);
+			for (const s of sites.values()) if (s.group) s.setSky(p, nightV);
 			return p;
 		};
 		function applyWeatherFor(i, skyPreset = skyName()) {
@@ -294,11 +304,19 @@ export function createView3D(container, data, store, tooltip, audio) {
 			// Cloud shadows on the ground: High quality and daylight only; a few in a dry spell,
 			// more in a wet or stormy month.
 			const wet = mp !== null ? Math.max(0, Math.min(1, (mp - 60) / 120)) : 0.3;
-			terrain.setClouds(ui.quality === "high" && skyPreset !== "night" ? 0.35 + 0.45 * wet + 0.2 * storm - 0.25 * haze : 0);
+			clouds = ui.quality === "high" && skyPreset !== "night" ? 0.35 + 0.45 * wet + 0.2 * storm - 0.25 * haze : 0;
+			terrain.setClouds(clouds);
+			site?.setClouds(clouds);
+			if (site) siteAir();
 		}
+		let clouds = 0;
 		let preset = usePreset(skyName());
 
 		function applyState(state, snap) {
+			if (site) {
+				site.apply(siteMonth(state, snap));
+				return;
+			}
 			lakes.apply(state.levels, snap.tints, snap.visible);
 			dams.foam.apply(state.foam);
 			outflow.apply(state.outlet, state.spill);
@@ -362,6 +380,11 @@ export function createView3D(container, data, store, tooltip, audio) {
 		let last = performance.now();
 
 		function pickAt(x, y) {
+			if (site) {
+				const r = canvas.getBoundingClientRect();
+				const g = groundUnder(x + r.left, y + r.top);
+				return g && site.land.inLake(g.x, g.z) ? { reservoir: basins.byId.get(site.id).r, index: siteRow() } : null;
+			}
 			ndc.set((x / canvas.clientWidth) * 2 - 1, -(y / canvas.clientHeight) * 2 + 1);
 			raycaster.setFromCamera(ndc, sc.camera);
 			const hits = raycaster.intersectObjects(links.gauges.visible ? [ pick, links.gauges ] : [ pick ], false);
@@ -419,7 +442,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 		let kbId = null;
 		const kbV = new THREE.Vector3();
 		const onScreen = () => basins.basins.map((b, index) => {
-			kbV.set(b.cx, b.P + 2.2, b.cz).project(sc.camera);
+			if (site) kbV.set(...sitePlace(b)).project(sc.camera);
+			else kbV.set(b.cx, b.P + 2.2, b.cz).project(sc.camera);
 			return { b, index, x: (kbV.x + 1) / 2 * canvas.clientWidth, y: (1 - kbV.y) / 2 * canvas.clientHeight, ok: kbV.z < 1 && Math.abs(kbV.x) < 1 && Math.abs(kbV.y) < 1 };
 		}).filter((p) => p.ok);
 		function kbShow(p) {
@@ -463,7 +487,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				e.preventDefault();
 				zoomOrNote(e.key === "+" || e.key === "=" ? 0.7 : 1 / 0.7);
 			} else if (e.key === "Escape" && !store.get().selected) {
-				mover = flyTo(THREE, sc.camera, sc.controls, home, motionMs(1200));
+				fly(home, motionMs(1200));
 			}
 		});
 		canvas.addEventListener("blur", () => {
@@ -487,8 +511,10 @@ export function createView3D(container, data, store, tooltip, audio) {
 
 		// Fly in to frame the dam with its lake behind it, from the downstream side.
 		function focusPose(id) {
-			const b = basins.byId.get(id);
-			const info = dams.info.get(id);
+			const here = site?.id === id ? site : null;
+			const b = here ? here.basin : basins.byId.get(id);
+			const info = (here ?? { dams }).dams.info.get(id);
+			const scaleAt = here ? () => here.scale : stateScale;
 			// From downstream and to one side; take the side that has the sun across the view from
 			// a little behind the camera, so the dam face and the canyon are modelled by light.
 			const sunD = sc.sun.userData.dir;
@@ -508,20 +534,217 @@ export function createView3D(container, data, store, tooltip, audio) {
 			const [ dx, dz ] = info.center;
 			// Close on the dam in its canyon, the lake running back behind it and the river below.
 			const dist = 4.5 + info.halfWidth * 2.4 + b.Lu * 0.12;
-			const k = scaleFor(dist);
+			const k = scaleAt(dist);
 			const target = [ dx + (b.cx - dx) * 0.03, (info.crest - info.height * 0.3) * k, dz + (b.cz - dz) * 0.03 ];
 			const relief = Math.max(0, ringGround(target[0], target[2], Math.max(4, dist * 0.6)) / vScale * k - target[1]) / dist;
 			// (lower than the usual tilt: the dam's face should stand up in the picture)
 			return { target, dist, polar: polarFor(dist, relief * 0.4) + 0.14, az: Math.atan2(dir[0], dir[1]) };
 		}
+		// ---- The real land round Shasta and Folsom. ----
+		// The state map draws a dam and its lake about nine times too big for the land round them. Opened,
+		// these two are shown on their surveyed land at one true scale instead (three/site.js). The camera
+		// flies in over the map and, well above the lake, the one picture gives way to the other; flying or
+		// zooming out does the reverse. A place on the map and on the land lie RATIO apart from the dam.
+		const RATIO = 8 / world.unitsPerKm;
+		const [ SWAP_IN, SWAP_OUT, SWAP ] = [ 46, 60, 50 ]; // camera distances, on the map's scale
+		let gone = false;
+		let sitePct = 0;
+		const layerNow = {};
+		const siteRow = () => lakeIdx.get(site.id);
+		const viewDist = () => sc.camera.position.distanceTo(sc.controls.target) / (site ? RATIO : 1);
+		// Another lake's place as seen from the real land: in its true direction and at its true distance.
+		const sitePlace = (b) => {
+			const s = site.basin;
+			if (b.r.id === site.id) {
+				const [ x, z ] = s.toWorld(9, 0);
+				return [ x, s.P * vScale + 1, z ];
+			}
+			const [ ox, oz ] = s.damPoint;
+			return [ ox + (b.damPoint[0] - ox) * RATIO, s.P * vScale + 2, oz + (b.damPoint[1] - oz) * RATIO ];
+		};
+		const siteMonth = (state, snap) => {
+			const i = siteRow();
+			return {
+				share: snap.pcts[i] === null ? null : snap === target ? sitePct : snap.pcts[i],
+				outlet: state.outlet[i], spill: state.spill[i], dryness: state.dryness, gold: state.gold,
+			};
+		};
+		// Haze over kilometres rather than over the whole state.
+		function siteAir() {
+			sc.scene.fog.near = shared.uFogNear.value = preset.fogNear * 0.09;
+			sc.scene.fog.far = shared.uFogFar.value = preset.fogFar * 0.42;
+		}
+		// The last picture fades out over the new one, so the change of land is no jump.
+		const veil = document.createElement("canvas");
+		veil.className = "land-veil";
+		veil.setAttribute("aria-hidden", "true");
+		veil.hidden = true;
+		container.appendChild(veil);
+		function veilNow() {
+			if (reducedMotion.matches) return;
+			sc.renderer.render(sc.scene, sc.camera);
+			const src = sc.renderer.domElement;
+			veil.width = src.width / 2;
+			veil.height = src.height / 2;
+			veil.getContext("2d").drawImage(src, 0, 0, veil.width, veil.height);
+			veil.getAnimations?.().forEach((a) => a.cancel());
+			veil.hidden = false;
+			veil.animate([ { opacity: 1 }, { opacity: 0 } ], { duration: 480, easing: "ease-out" }).onfinish = () => (veil.hidden = true);
+		}
+		// Moves the camera (and a zoom under way) from the map's frame to the land's (into) or back.
+		function moveFrame(s, into) {
+			const [ ox, oz ] = s.basin.damPoint;
+			const f = into ? RATIO : 1 / RATIO;
+			const map = (v, y) => v.set(ox + (v.x - ox) * f, y, oz + (v.z - oz) * f);
+			const t = sc.controls.target;
+			const o = sc.camera.position.clone().sub(t).multiplyScalar(f);
+			const g = (x, z) => (into ? s.groundY(x, z) : basins.surfaceAt(x, z)?.h ?? world.groundY(x, z));
+			map(t, 0);
+			t.y = Math.max(0.3, g(t.x, t.z)) * (into ? s.scale : stateScale(o.length()));
+			sc.camera.position.copy(t).add(o);
+			zoom.goal *= f;
+			map(zoom.anchor, 0);
+			zoom.anchor.y = g(zoom.anchor.x, zoom.anchor.z);
+		}
+		function enterSite(s) {
+			veilNow();
+			moveFrame(s, true);
+			site = s;
+			sitePct = target.pcts[siteRow()] ?? 0;
+			setScale(s.scale);
+			land.visible = false;
+			s.group.visible = true;
+			siteAir();
+			s.setClouds(clouds);
+			labels.setPlaces(sitePlace);
+			labelsLeft?.setPlaces(sitePlace);
+			tooltip.hide();
+			lastZoom = 0;
+		}
+		function leaveSite(soft = true) {
+			if (!site) return;
+			const s = site;
+			if (soft) veilNow();
+			moveFrame(s, false);
+			site = null;
+			s.group.visible = false;
+			land.visible = true;
+			setScale(stateScale(sc.camera.position.distanceTo(sc.controls.target)));
+			sc.scene.fog.near = shared.uFogNear.value = preset.fogNear;
+			sc.scene.fog.far = shared.uFogFar.value = preset.fogFar;
+			labels.setPlaces(null);
+			labelsLeft?.setPlaces(null);
+			lastZoom = 0;
+		}
+		// Every flight: from the real land it first rises until the map takes over again.
+		function fly(dest, ms, how) {
+			if (!site || ms <= 1) {
+				leaveSite(false);
+				mover = flyTo(THREE, sc.camera, sc.controls, dest, ms, how);
+				return;
+			}
+			const up = flyTo(THREE, sc.camera, sc.controls, { ...poseOf(THREE, sc.camera, sc.controls), target: siteTop(site), dist: SWAP * RATIO, polar: 0.7 }, ms * 0.6, "in");
+			mover = (now) => {
+				if (!up(now)) return false;
+				leaveSite();
+				mover = flyTo(THREE, sc.camera, sc.controls, dest, ms * 0.8, "out");
+				return false;
+			};
+		}
+		const siteTop = (s) => [ s.basin.damPoint[0], s.basin.P * s.scale, s.basin.damPoint[1] ];
+		function openSite(id) {
+			const ms = motionMs(1150);
+			if (site?.id === id) {
+				mover = flyTo(THREE, sc.camera, sc.controls, focusPose(id), motionMs(1200));
+				return;
+			}
+			loadSite(id);
+			// Until the land is in, the camera comes down over the map and waits above the lake.
+			const b = basins.byId.get(id);
+			const wait = () => {
+				const s = sites.get(id);
+				if (s.failed) mover = flyTo(THREE, sc.camera, sc.controls, focusPose(id), ms, "out");
+				else if (s.group) {
+					enterSite(s);
+					mover = flyTo(THREE, sc.camera, sc.controls, focusPose(id), motionMs(1400), "out");
+				}
+				return false;
+			};
+			const over = { target: [ b.damPoint[0], b.P * stateScale(SWAP), b.damPoint[1] ], dist: SWAP, polar: 0.72, az: focusPose(id).az };
+			fly(over, ms, "in");
+			const down = mover;
+			let there = false;
+			// (fly may put its own second half in place of itself; the wait begins once the last is done)
+			const step = (now) => {
+				if (there) return wait();
+				const was = mover;
+				const end = inner(now);
+				if (mover !== was) {
+					inner = mover;
+					mover = was;
+				}
+				if (end) there = true;
+				return false;
+			};
+			let inner = down;
+			mover = step;
+		}
+		async function loadSite(id) {
+			const now = sites.get(id);
+			if (now && !now.failed) return;
+			sites.set(id, { loading: true });
+			try {
+				const s = await createSite({
+					THREE, renderer: sc.renderer, scene: sc.scene, lights: [ sc.hemi, sc.sun ], id, stateBasin: basins.byId.get(id), world, quality: ui.quality,
+					shared, waterTex, photo: terrain.photo, detail: terrain.detail,
+				});
+				if (gone) {
+					s.dispose();
+					return;
+				}
+				sc.scene.add(s.group);
+				s.setSky(preset, skyName() === "night" ? 1 : 0);
+				Object.entries(layerNow).forEach(([ k, v ]) => s.setLayer(k, v));
+				sites.set(id, s);
+			} catch (e) {
+				// Without the files (or in a browser that cannot unpack them) the map's own lake stays.
+				console.warn("Real land not shown:", e);
+				sites.set(id, { failed: true });
+			}
+		}
+		// Zoomed by hand: in over an opened dam the land comes, out from it the map comes back.
+		function changeLand() {
+			const d = viewDist();
+			if (site) {
+				if (!mover && d > SWAP_OUT) leaveSite();
+				// Never over the edge of the surveyed square.
+				const t = sc.controls.target;
+				const [ x0, z1 ] = site ? site.land.toXZ(site.land.box[0] + 2500, site.land.box[1] + 2500) : [];
+				const [ x1, z0 ] = site ? site.land.toXZ(site.land.box[2] - 2500, site.land.box[3] - 2500) : [];
+				if (site && (t.x < x0 || t.x > x1 || t.z < z0 || t.z > z1)) {
+					const [ x, z ] = [ Math.min(x1, Math.max(x0, t.x)), Math.min(z1, Math.max(z0, t.z)) ];
+					sc.camera.position.x += x - t.x;
+					sc.camera.position.z += z - t.z;
+					[ t.x, t.z ] = [ x, z ];
+				}
+				return;
+			}
+			if (mover || replayFn || d > SWAP_IN) return;
+			const s = sites.get(store.get().selected);
+			if (!s?.group) return;
+			const t = sc.controls.target;
+			if (Math.hypot(t.x - s.basin.damPoint[0], t.z - s.basin.damPoint[1]) < 14) enterSite(s);
+		}
 		function focus(id) {
 			if (!basins.byId.get(id)) return;
-			mover = flyTo(THREE, sc.camera, sc.controls, focusPose(id), motionMs(1500));
+			if (REAL_LAND.includes(id) && store.get().selected === id) openSite(id);
+			else fly(() => focusPose(id), motionMs(1500));
 			audio.whoosh();
 		}
 
 		// Ground under a point: carved basin surface if any, else the DEM; never below the sea plane.
 		const groundAt = (x, z) => {
+			if (site) return site.groundY(x, z) * vScale;
 			const s = basins.surfaceAt(x, z);
 			return Math.max(0.3, s ? s.h : world.groundY(x, z)) * vScale;
 		};
@@ -531,6 +754,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 		// everywhere; the zoom and the frame loop keep to this floor, so leaving a lake's
 		// surroundings eases the camera out instead of snapping it.
 		const minDistAt = (x, z) => {
+			// (the surveyed land is as fine as street level needs near the dam, coarser further off)
+			if (site) return STREET_DIST + 1.7 * THREE.MathUtils.smoothstep(Math.hypot(x - site.basin.damPoint[0], z - site.basin.damPoint[1]), 14, 60);
 			let t = 1;
 			for (const b of basins.basins) {
 				const inner = b.Lu * 1.6 + 6;
@@ -554,6 +779,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		});
 		land.add(drought.dustPts, drought.pathGroup);
 		const topAt = (x, z, k = vScale) => {
+			if (site) return Math.max(site.groundY(x, z), site.waterAt(x, z) ?? -Infinity) * k;
 			const s = basins.surfaceAt(x, z);
 			let h = s ? s.h : world.groundY(x, z);
 			if (s && lakeIdx.has(s.basinId)) h = Math.max(h, cur.levels[lakeIdx.get(s.basinId)]);
@@ -598,7 +824,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		// How far (0..1) a view is one of a dam's face, from within the canyon below it (or right over it).
 		function inCanyon(p, t) {
 			let k = 0;
-			for (const b of basins.basins) {
+			for (const b of site ? [ site.basin ] : basins.basins) {
 				if (Math.abs(p.x - b.cx) > b.reach || Math.abs(p.z - b.cz) > b.reach) continue;
 				const [ u, v ] = b.toLocal(p.x, p.z);
 				const d = b.u0 - u;
@@ -992,7 +1218,10 @@ export function createView3D(container, data, store, tooltip, audio) {
 					if (idx !== store.get().dateIndex) store.set({ dateIndex: idx });
 				}
 			}
-			if (mover && (!replayFn || following()) && mover(now)) mover = null;
+			if (mover && (!replayFn || following())) {
+				const was = mover;
+				if (was(now) && mover === was) mover = null;
+			}
 			// Panned away from a lake at street level: ease back out to the closest zoom allowed here.
 			if (!zoom.active && !mover && !replayFn && !dragging) {
 				const t = sc.controls.target;
@@ -1002,12 +1231,13 @@ export function createView3D(container, data, store, tooltip, audio) {
 			}
 			stepZoom(dt);
 			sc.controls.update();
+			changeLand();
 			fitScale();
 			holdAnchor();
 			keepAbove();
 			sc.camera.lookAt(sc.controls.target);
 			fitNear();
-			const zf = home().dist / sc.camera.position.distanceTo(sc.controls.target);
+			const zf = home().dist / viewDist();
 			if (zoomListener && Math.abs(zf - lastZoom) > lastZoom * 0.003) {
 				lastZoom = zf;
 				zoomListener(zf);
@@ -1020,10 +1250,13 @@ export function createView3D(container, data, store, tooltip, audio) {
 				const el = Math.min(0.9, Math.max(0.15, Math.atan2(-f.y, h)));
 				shared.uMoonDir.value.set(f.x / h * Math.cos(el), Math.sin(el), f.z / h * Math.cos(el));
 			}
-			terrain.update(sc.camera);
-			dams.update(sc.camera);
-			riparian.update(sc.camera, groundAt(sc.camera.position.x, sc.camera.position.z));
-			wildlife.update(sc.camera, groundAt(sc.camera.position.x, sc.camera.position.z), vScale, shared.uTime.value, container.clientHeight);
+			if (site) site.update(sc.camera, sc.controls.target, sc.sun.userData.dir);
+			else {
+				terrain.update(sc.camera);
+				dams.update(sc.camera);
+				riparian.update(sc.camera, groundAt(sc.camera.position.x, sc.camera.position.z));
+				wildlife.update(sc.camera, groundAt(sc.camera.position.x, sc.camera.position.z), vScale, shared.uTime.value, container.clientHeight);
+			}
 			sc.updateSun();
 
 			// Ease toward the target month.
@@ -1035,7 +1268,9 @@ export function createView3D(container, data, store, tooltip, audio) {
 				cur.outlet[i] += (target.outlet[i] - cur.outlet[i]) * k;
 				cur.spill[i] += (target.spill[i] - cur.spill[i]) * k;
 			}
+			if (site) sitePct += ((target.pcts[siteRow()] ?? 0) - sitePct) * k;
 			fxLevel = runEvent(now);
+			if (site) rain.visible = false;
 			pulses.update(dt, cur.outlet, outflow.group.visible && !reducedMotion.matches);
 			snow.update(reducedMotion.matches ? 1 : k * 0.7);
 			melt.update(dt, meltRel, snow.mesh.visible && !reducedMotion.matches);
@@ -1048,6 +1283,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				canvas.style.cursor = key ? "pointer" : "";
 				if (key !== hovered) {
 					lakes.setHighlight(h && h.reservoir ? h.index : -1);
+					site?.setPicked(Boolean(h));
 					links.setActive(store.get().selected ?? (h && h.reservoir ? h.reservoir.id : null));
 					if (key && h.reservoir) audio.hover();
 				}
@@ -1082,7 +1318,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 			}
 			// The drought marks belong to the current month, so in a compare they keep to its half.
 			const own = halves ? halves[1] : [ 0, w, 0, h ];
-			drought.update(dt, now, sc.camera, own);
+			// (on the real land nothing lies where the state map's marks would be drawn)
+			drought.update(dt, now, sc.camera, site ? [ -9, -9, -9, -9 ] : own);
 			const recordTag = placeRecord(own);
 			const tags = [ ...drought.tags(), ...(recordTag ? [ recordTag ] : []) ];
 			if (halves) {
@@ -1090,7 +1327,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				const scissor = ([ x0, x1, y0, y1 ]) => sc.renderer.setScissor(x0, h - y1, x1 - x0, y1 - y0);
 				sc.renderer.setScissorTest(true);
 				// (Two months at once have two water levels: the split shows the plainer reflection.)
-				reflection?.update(sc.camera, null, "");
+				(site ? site.reflect : reflection?.update)?.(sc.camera, null, "");
 				const left = snapshot(ui.compareIndex);
 				applyState(left, left);
 				outflow.useCompare(left.outlet);
@@ -1103,7 +1340,9 @@ export function createView3D(container, data, store, tooltip, audio) {
 				sc.renderer.setScissorTest(false);
 			} else {
 				applyState(cur, target);
-				reflection?.update(sc.camera, lakeInView(), [ skyName(), store.get().dateIndex, Math.round(cur.dryness * 50), Math.round(cur.gold * 50) ].join("/"));
+				const look = [ skyName(), store.get().dateIndex, Math.round(cur.dryness * 50), Math.round(cur.gold * 50) ].join("/");
+				if (site) site.reflect(sc.camera, Math.max(0, sc.camera.position.distanceTo(sc.controls.target) - 6), look);
+				else reflection?.update(sc.camera, lakeInView(), look);
 				sc.renderer.render(sc.scene, sc.camera);
 			}
 			north[0].copy(sc.controls.target).project(sc.camera);
@@ -1116,7 +1355,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			{
 				const dist = sc.camera.position.distanceTo(sc.controls.target);
 				const pxPerUnit = h / (2 * dist * Math.tan((sc.camera.fov * Math.PI) / 360));
-				const kmPerPx = 1 / (world.unitsPerKm * pxPerUnit);
+				const kmPerPx = 1 / ((site ? site.perKm : world.unitsPerKm) * pxPerUnit);
 				const raw = kmPerPx * 90;
 				const pow = 10 ** Math.floor(Math.log10(raw));
 				const nice = [ 1, 2, 5, 10 ].map((k) => k * pow).filter((v) => v <= raw).pop() ?? pow;
@@ -1130,7 +1369,10 @@ export function createView3D(container, data, store, tooltip, audio) {
 			// Compare: each half carries its own month's dots and names, clipped to that half.
 			const reachScale = home().dist / LABEL_DIST;
 			if (ui.comparing) {
-				if (!labelsLeft) labelsLeft = createLabels(THREE, container, basins, maxCap);
+				if (!labelsLeft) {
+					labelsLeft = createLabels(THREE, container, basins, maxCap);
+					labelsLeft.setPlaces(site ? sitePlace : null);
+				}
 				if (leftIndex !== ui.compareIndex) {
 					leftIndex = ui.compareIndex;
 					labelsLeft.setValues(leftIndex);
@@ -1174,8 +1416,9 @@ export function createView3D(container, data, store, tooltip, audio) {
 			if (!audio.ready) return;
 			right.setFromMatrixColumn(sc.camera.matrixWorld, 0);
 			audio.setListener(basins.basins.map((b) => {
-				const info = dams.info.get(b.r.id);
-				v3.set(...info.toePoint);
+				const own = site?.id === b.r.id;
+				if (site && !own) v3.set(...sitePlace(b));
+				else v3.set(...(own ? site : { dams }).dams.info.get(b.r.id).toePoint);
 				toCam.copy(v3).sub(sc.camera.position);
 				const dist = toCam.length();
 				return { id: b.r.id, dist, pan: Math.max(-1, Math.min(1, toCam.dot(right) / Math.max(1, dist) * 1.6)) };
@@ -1229,7 +1472,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 			const id = record.dataset.id;
 			if (!id || !record.classList.contains("on")) return null;
 			const b = basins.byId.get(id);
-			v3.set(b.cx, b.levelFor(0.3) * vScale, b.cz).project(sc.camera);
+			if (site) v3.set(...sitePlace(b)).project(sc.camera);
+			else v3.set(b.cx, b.levelFor(0.3) * vScale, b.cz).project(sc.camera);
 			const x = (v3.x + 1) / 2 * container.clientWidth;
 			const y = (1 - v3.y) / 2 * container.clientHeight;
 			const off = v3.z > 1 || x < clip[0] || x > clip[1] || y < clip[2] || y > clip[3];
@@ -1325,12 +1569,12 @@ export function createView3D(container, data, store, tooltip, audio) {
 			if (id === followId) return;
 			followId = id;
 			if (back) {
-				mover = flyTo(THREE, sc.camera, sc.controls, home, 1800);
+				fly(home, 1800);
 				return;
 			}
 			const b = basins.byId.get(id);
 			const dist = home().dist * 0.4;
-			mover = flyTo(THREE, sc.camera, sc.controls, { target: [ b.cx, (b.P - 2) * scaleFor(dist), b.cz ], dist, polar: 0.98, az: poseOf(THREE, sc.camera, sc.controls).az }, 1800);
+			fly({ target: [ b.cx, (b.P - 2) * scaleFor(dist), b.cz ], dist, polar: 0.98, az: poseOf(THREE, sc.camera, sc.controls).az }, 1800);
 		}
 		function cancelFollow() {
 			if (!ui.follow) return;
@@ -1378,7 +1622,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		const refit = () => {
 			const was = home();
 			measureHome();
-			if (home() === was || mover || replayFn || zoom.active) return;
+			if (site || home() === was || mover || replayFn || zoom.active) return;
 			const now = poseOf(THREE, sc.camera, sc.controls);
 			const off = Math.hypot(...now.target.map((c, i) => c - was.target[i])) + Math.abs(now.dist - was.dist);
 			if (off > 2 || Math.abs(now.az - was.az) > 0.01 || Math.abs(now.polar - was.polar) > 0.01) return;
@@ -1408,7 +1652,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				cancelAnimationFrame(raf);
 			},
 			home() {
-				mover = flyTo(THREE, sc.camera, sc.controls, home, motionMs(1200));
+				fly(home, motionMs(1200));
 				audio.whoosh();
 			},
 			// Curated postcard camera viewpoints (overview, Sierra spine, major dams, Delta, SoCal).
@@ -1425,7 +1669,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				const [ tx, tz ] = world.project([ v.lon, v.lat ]);
 				const ty = world.groundY(tx, tz) * vScale;
 				// flyTo takes a pose (target, distance, polar and azimuth angles), not a position.
-				mover = flyTo(THREE, sc.camera, sc.controls, { target: [ tx, ty, tz ], dist: v.dist, polar: v.polar, az: v.az }, motionMs(1200));
+				fly({ target: [ tx, ty, tz ], dist: v.dist, polar: v.polar, az: v.az }, motionMs(1200));
 				audio.whoosh();
 			},
 			// Clean annotated PNG snapshot directly from the WebGL canvas (no UI chrome).
@@ -1490,7 +1734,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				return [ lo, hi ];
 			},
 			// Zoom level as a multiple of the state view's distance: 1x shows the whole state.
-			zoomFactor: () => home().dist / sc.camera.position.distanceTo(sc.controls.target),
+			zoomFactor: () => home().dist / viewDist(),
 			// A zoom preset: 1x flies home; closer levels ease in about the middle of the view with
 			// the wheel's zoom (so tilt, ground clearance and the relief scale behave the same).
 			// One zoom step about the centre of the view (the dock's + and - buttons).
@@ -1503,13 +1747,13 @@ export function createView3D(container, data, store, tooltip, audio) {
 			streetZoom() {
 				const t = sc.controls.target;
 				const fl = minDistAt(t.x, t.z);
-				const now = home().dist / sc.camera.position.distanceTo(t);
-				return fl < MIN_DIST * 0.5 && now >= 8 ? home().dist / fl : null;
+				const now = home().dist / viewDist();
+				return fl < MIN_DIST * 0.5 && now >= 8 ? home().dist / (site ? fl / RATIO : fl) : null;
 			},
 			zoomTo(k) {
-				const d = sc.camera.position.distanceTo(sc.controls.target);
+				const d = viewDist();
 				if (k <= 1.001) {
-					mover = flyTo(THREE, sc.camera, sc.controls, home, motionMs(1200));
+					fly(home, motionMs(1200));
 					return;
 				}
 				zoomBy(home().dist / k / d);
@@ -1521,7 +1765,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				const cp = comparePose(sc.camera.aspect);
 				if (!cp || now.dist < home().dist * 0.6) return;
 				if (!on && Math.abs(now.az - cp.az) > 0.05) return;
-				mover = flyTo(THREE, sc.camera, sc.controls, on ? cp : home, motionMs(1200));
+				fly(on ? cp : home, motionMs(1200));
 			},
 			preset(name) {
 				preset = usePreset(name);
@@ -1529,6 +1773,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			focus,
 			replay(on) {
 				if (on) {
+					leaveSite(false);
 					const keyAt = (id, dist, az, polar = 0.98) => {
 						const b = basins.byId.get(id);
 						return { target: [ b.cx, (b.P - 2) * scaleFor(dist), b.cz ], dist, az, polar };
@@ -1550,7 +1795,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 			},
 			screenPos(id) {
 				const b = basins.byId.get(id);
-				v3.set(b.cx, b.levelFor(0.6) * vScale, b.cz).project(sc.camera);
+				if (site) v3.set(...sitePlace(b)).project(sc.camera);
+				else v3.set(b.cx, b.levelFor(0.6) * vScale, b.cz).project(sc.camera);
 				return [ (v3.x + 1) / 2 * container.clientWidth, (1 - v3.y) / 2 * container.clientHeight ];
 			},
 			level: (id) => cur.levels[basins.basins.findIndex((b) => b.r.id === id)],
@@ -1568,6 +1814,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			damInfo: (id) => { const d = dams.info.get(id); return { toePoint: d.toePoint, center: d.center, toeU: d.toeU, faceBase: d.faceBase, spillBottom: d.spillBottom, chute: Boolean(d.chute), type: d.type }; },
 			// For tests: put the camera at a pose (relief scale follows on the next frame).
 			setPose(p) {
+				leaveSite(false);
 				mover = null;
 				sc.controls.target.set(...p.target);
 				sc.camera.position.copy(poseToPosition(THREE, p));
@@ -1727,7 +1974,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			},
 			focusPose,
 			damInView(id) {
-				const info = dams.info.get(id);
+				const info = (site?.id === id ? site : { dams }).dams.info.get(id);
 				v3.set(info.center[0], info.crest * vScale, info.center[1]).project(sc.camera);
 				return v3.z < 1 && Math.abs(v3.x) < 0.9 && Math.abs(v3.y) < 0.9;
 			},
@@ -1787,6 +2034,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 				if (name === "labels") container.classList.toggle("labels-off", !on);
 				else if (name === "front" || name === "path") fxLayer[name] = on;
 				else (layerObjs[name] || []).forEach((o) => (o.visible = on));
+				layerNow[name] = on;
+				for (const s of sites.values()) if (s.group) s.setLayer(name, on);
 			},
 			layerOn: (name) => (name in fxLayer ? fxLayer[name] : name === "labels" ? !container.classList.contains("labels-off") : (layerObjs[name] || [])[0]?.visible ?? false),
 			scaleText: () => scaleBar.lastChild.textContent,
@@ -1814,6 +2063,10 @@ export function createView3D(container, data, store, tooltip, audio) {
 				return [ r.left + (v3.x + 1) / 2 * r.width, r.top + (1 - v3.y) / 2 * r.height ];
 			},
 			northDeg: () => northDeg,
+			// The real land on show (three/site.js), or null; and for tests, how each one stands: undefined
+			// before it is first opened, then loading, ready or failed.
+			site: () => site,
+			siteState: (id) => { const s = sites.get(id); return s && (s.group ? "ready" : s.failed ? "failed" : "loading"); },
 			// For tests: straight down from the dam's crest to where its river starts (and on), what
 			// shows from above at each step: the dam, the river or bare ground. A river that leaves
 			// from under the dam has no ground between the two.
@@ -1911,6 +2164,9 @@ export function createView3D(container, data, store, tooltip, audio) {
 				snow.dispose();
 				unsub();
 				ro.disconnect();
+				gone = true;
+				for (const s of sites.values()) s.dispose?.();
+				veil.remove();
 				reflection?.dispose();
 				sc.disposeEnv();
 				sc.renderer.dispose();

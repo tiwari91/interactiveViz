@@ -19,6 +19,14 @@ const VERT = `
 	varying vec2 vArch;
 	varying float vRow;
 	varying float vFull;
+	#ifdef REAL
+		attribute float aBed;
+		uniform float uLevel;
+		uniform float uPool;
+		uniform float uPicked;
+		uniform vec3 uTint;
+		varying float vBed;
+	#endif
 	void main() {
 		vUv = uv;
 		vec4 p = vec4(position, 1.0);
@@ -38,6 +46,14 @@ const VERT = `
 			vTint = instanceColor;
 		#else
 			vTint = vec3(0.0);
+		#endif
+		#ifdef REAL
+			p.y = uLevel;
+			vBed = aBed;
+			vRow = 0.0;
+			vFull = uPool;
+			vHi = uPicked;
+			vTint = uTint;
 		#endif
 		vec4 w = modelMatrix * p;
 		vWorld = w.xyz;
@@ -89,6 +105,9 @@ const FRAG = `
 	varying float vHi;
 	varying vec2 vUv;
 	varying float vYl;
+	#ifdef REAL
+		varying float vBed;
+	#endif
 	float gDist;
 
 	float whash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -233,6 +252,14 @@ const FRAG = `
 		// Water depth from the lake's bed map (depth below full pool): crisp organic shoreline and
 		// shallow-to-deep colour.
 		gDist = length(cameraPosition - vWorld);
+		#ifdef REAL
+		{
+			float depth = vYl - vBed;
+			if (depth < 0.0) discard;
+			lake(depth, clamp((vFull - vYl) / 3.0, 0.0, 1.0));
+			return;
+		}
+		#endif
 		if (vRow >= 0.0) {
 			// Coves and points along the shore, from large to small: only ever inward, so the water never
 			// climbs the bank.
@@ -306,13 +333,14 @@ export function waterUniforms(THREE, quality = "high") {
 	};
 }
 
-function makeMaterial(THREE, shared, own) {
+// real: a lake drawn as the triangles of its own bed (site.js), each corner knowing how deep the bed lies.
+export function makeMaterial(THREE, shared, own, real = false) {
 	return new THREE.ShaderMaterial({
 		vertexShader: VERT,
 		fragmentShader: FRAG,
 		uniforms: { ...shared, ...own },
 		transparent: own.uAlpha.value < 1,
-		defines: shared.uHigh.value ? { HIGH: 1 } : {},
+		defines: { ...(shared.uHigh.value ? { HIGH: 1 } : {}), ...(real ? { REAL: 1 } : {}) },
 		extensions: { derivatives: true },
 	});
 }

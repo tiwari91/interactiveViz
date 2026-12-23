@@ -546,7 +546,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		// flies in over the map and, well above the lake, the one picture gives way to the other; flying or
 		// zooming out does the reverse. A place on the map and on the land lie RATIO apart from the dam.
 		const RATIO = 8 / world.unitsPerKm;
-		const [ SWAP_IN, SWAP_OUT, SWAP ] = [ 46, 60, 50 ]; // camera distances, on the map's scale
+		const [ SWAP_IN, SWAP_OUT, SWAP ] = [ 36, 48, 40 ]; // camera distances, on the map's scale
 		let gone = false;
 		let sitePct = 0;
 		const layerNow = {};

@@ -128,6 +128,19 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 	const [ soil, canopyWet, canopyDry, brushC ] = [ colour(place.soil), colour(0x33432a), colour(0x3a452c), colour(0x5f6340) ];
 	const snowC = colour(0xf1f3f5);
 	const [ a, b, bank ] = [ new THREE.Color(), new THREE.Color(), new THREE.Color() ];
+	// Ground seen from far off, where nothing finer is known: into a (wet) and b (dry).
+	function afar(x, z, m, lon) {
+		shadeTerrain(P, Math.max(160, m), 0.95, lon, 38, noise(x * 0.011, z * 0.011), 1, a, b);
+		a.lerp(soil, 0.2).lerp(brushC, 0.18);
+		b.lerp(soil, 0.2).lerp(brushC, 0.18);
+		const wooded = smooth(id === "SHA" ? 220 : 380, id === "SHA" ? 520 : 900, m) * (0.4 + 0.4 * patches(x * 0.013, z * 0.013)) * (1 - smooth(2000, 2500, m));
+		a.lerp(canopyWet, wooded);
+		b.lerp(canopyDry, wooded);
+		const white = smooth(2500, 2900, m);
+		a.lerp(snowC, white);
+		b.lerp(snowC, white * 0.8);
+	}
+	const [ a1, b1 ] = [ new THREE.Color(), new THREE.Color() ];
 	// Fills colour attributes for one corner of the ground.
 	function paint(out, k, x, z, y, slopeY, lake, near) {
 		const m = y / UP;
@@ -157,6 +170,16 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 			bank.copy(banks[0]).lerp(banks[1], patches(x * 0.05, z * 0.05 + y * 0.2)).lerp(banks[2], smooth(0.3, 0.9, deep) * 0.75);
 			a.lerp(bank, shoreY);
 			b.lerp(bank, shoreY);
+		}
+		// Toward the edge of the surveyed square it takes on the colours of the country beyond.
+		const edge = Math.min(e - land.box[0], land.box[2] - e, n - land.box[1], land.box[3] - n);
+		if (edge < 4000 && shoreY === 0) {
+			a1.copy(a);
+			b1.copy(b);
+			afar(x, z, m, data.lon + e / 88000);
+			const near1 = smooth(0, 4000, edge);
+			a.lerp(a1, near1);
+			b.lerp(b1, near1);
 		}
 		out.color.set([ a.r, a.g, a.b ], k * 3);
 		out.dry.set([ b.r, b.g, b.b ], k * 3);
@@ -292,13 +315,7 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 				const t = smooth(0, 5, d);
 				const m = Math.max(k ? 2 : -9, h0 + (far + rough * Math.min(260, 40 + far * 0.18) * smooth(120, 500, far) - h0) * t);
 				pos.set([ x, m * UP, z ], j * 3);
-				shadeTerrain(P, Math.max(160, m), 0.95, lon, 38, noise(x * 0.011, z * 0.011), 1, a, b);
-				const wooded = smooth(id === "SHA" ? 260 : 380, id === "SHA" ? 620 : 900, m) * (0.45 + 0.4 * patches(x * 0.013, z * 0.013)) * (1 - smooth(2000, 2500, m));
-				a.lerp(canopyWet, wooded);
-				b.lerp(canopyDry, wooded);
-				const white = smooth(2500, 2900, m);
-				a.lerp(snowC, white);
-				b.lerp(snowC, white * 0.8);
+				afar(x, z, m, lon);
 				o.color.set([ a.r, a.g, a.b ], j * 3);
 				o.dry.set([ b.r, b.g, b.b ], j * 3);
 			});

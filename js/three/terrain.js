@@ -190,20 +190,32 @@ float gClose;
 vec2 gCloseUv;
 vec4 gD0;
 vec3 gPhotoN;
+vec3 gTri;
+vec4 tri(sampler2D t, float k, float o) {
+	vec4 c = texture2D(t, vWPos.xz * k + o) * gTri.y;
+	if (gTri.y < 0.97) c += texture2D(t, vWPos.zy * k + o) * gTri.x + texture2D(t, vWPos.xy * k + o) * gTri.z;
+	return c;
+}
 #ifdef PHOTO
 uniform float uTex;
 uniform sampler2D u_cliff;
 uniform sampler2D u_cliffN;
 uniform sampler2D u_slope;
 uniform sampler2D u_rockfill;
-vec3 detailOf(sampler2D t, vec2 uv) { return texture2D(t, uv).rgb / max(textureLod(t, uv, 9.0).rgb, vec3(0.01)); }
+vec3 detailOf(sampler2D t, float k, float o) { return tri(t, k, o).rgb / max(textureLod(t, vec2(0.5), 9.0).rgb, vec3(0.01)); }
 #endif`)
 			.replace("#include <color_fragment>", `#include <color_fragment>
 	{
 		float dist = length(cameraPosition - vWPos);
 		gNear = 1.0 - smoothstep(70.0, 520.0, dist);
 		gPhotoN = vec3(0.0);
-		gD1 = texture2D(uDetail, vWPos.xz * 0.32);
+		// Near a lake the patterns are laid on whichever way the ground faces, so none is drawn out
+		// into long fibres down a steep slope.
+		gClose = uClose * (1.0 - smoothstep(20.0, 64.0, dist));
+		gTri = pow(abs(normalize(vWN)), vec3(4.0));
+		gTri /= gTri.x + gTri.y + gTri.z;
+		gTri = mix(vec3(0.0, 1.0, 0.0), gTri, gClose);
+		gD1 = tri(uDetail, 0.32, 0.0);
 		vec4 d2 = texture2D(uDetail, vWPos.xz * 0.055 + 0.37);
 		float slope = 1.0 - normalize(vWN).y;
 		vec3 c = diffuseColor.rgb;
@@ -239,7 +251,8 @@ vec3 detailOf(sampler2D t, vec2 uv) { return texture2D(t, uv).rgb / max(textureL
 		ground = mix(ground, canopyC, conifer * (0.55 + 0.4 * patchNear));
 		scrub *= 1.0 - conifer;
 		float open = (1.0 - scrub) * (1.0 - conifer) * veg * smoothstep(0.35, 0.6, d3.g * 0.6 + d4.g * 0.4);
-		vec3 goldC = vec3(0.36, 0.27, 0.1) * mix(0.82, 1.15, gD1.r);
+		// Dry grass is straw more than gold, bleached here and browner there.
+		vec3 goldC = mix(vec3(0.235, 0.185, 0.1), vec3(0.345, 0.29, 0.175), smoothstep(0.3, 0.7, d4.r * 0.6 + d2.r * 0.4)) * mix(0.82, 1.15, gD1.r);
 		ground = mix(ground, goldC, open * uGold * 0.85);
 		ground = mix(ground, scrubC, scrub * 0.9);
 		if (valley > 0.0) {
@@ -251,6 +264,8 @@ vec3 detailOf(sampler2D t, vec2 uv) { return texture2D(t, uv).rgb / max(textureL
 			field = mix(field * mix(0.88, 1.08, gD1.r), vec3(0.16, 0.14, 0.1), edge * 0.6);
 			ground = mix(ground, mix(ground, field, 0.65), valley * patchNear);
 		}
+		// Real grass, green or dry, is a good deal greyer than paint.
+		ground = mix(ground, vec3(dot(ground, vec3(0.32, 0.56, 0.12))) * vec3(1.07, 1.0, 0.8), 0.36 * veg * patchNear);
 		// Creases and steep faces sit in shade; rounded tops catch light.
 		ground *= 1.0 - 0.2 * smoothstep(0.12, 0.42, slope) * (1.0 - gRock * 0.5);
 		// Exposed lake bed. Waves cut a small bench wherever the falling water rested for a while; no two
@@ -295,11 +310,9 @@ vec3 detailOf(sampler2D t, vec2 uv) { return texture2D(t, uv).rgb / max(textureL
 		}
 		// Close to a lake (High quality): grass blades and soil on gentle ground, bedded and cracked
 		// rock on steep faces. Rock is mapped along the face and down it, so it never smears.
-		gClose = uClose * (1.0 - smoothstep(20.0, 64.0, dist));
 		if (gClose > 0.0) {
-			vec2 across = normalize(vWN.xz + vec2(1e-4));
-			gCloseUv = mix(vWPos.xz * 1.37 + 0.43, vec2(dot(vWPos.xz, vec2(-across.y, across.x)) * 0.9, vLY * 1.5), step(0.5, gRock));
-			gD0 = texture2D(uDetail, gCloseUv);
+			gCloseUv = vWPos.xz * 1.37 + 0.43;
+			gD0 = tri(uDetail, 1.37, 0.43);
 			float tufts = smoothstep(0.08, 0.5, gD0.a) * (1.0 - 0.6 * valley);
 			vec3 grass = ground * mix(1.1, 0.7, tufts) * mix(0.84, 1.16, gD0.r);
 			// Worn soil between the tufts on dry open ground.
@@ -328,10 +341,10 @@ vec3 detailOf(sampler2D t, vec2 uv) { return texture2D(t, uv).rgb / max(textureL
 				rockP = mix(rockP, ground * rk, 0.25 + 0.5 * vBare);
 				// Lichen and dry grass in the cracks and on ledges.
 				rockP = mix(rockP, ground * 0.8, 0.45 * smoothstep(0.5, 0.75, gD0.g) * (1.0 - vBare));
-				vec3 sl = detailOf(u_slope, vWPos.xz * 0.42) * 0.55 + detailOf(u_slope, vWPos.xz * 1.35 + 0.4) * 0.45;
+				vec3 sl = detailOf(u_slope, 0.42, 0.0) * 0.55 + detailOf(u_slope, 1.35, 0.4) * 0.45;
 				vec3 turfP = ground * mix(vec3(dot(sl, vec3(0.333))), sl, 0.45) * mix(0.92, 1.1, gD0.r);
 				// Bare banks: cobbles and weathered clay.
-				vec3 cob = detailOf(u_rockfill, vWPos.xz * 0.9);
+				vec3 cob = detailOf(u_rockfill, 0.9, 0.0);
 				turfP = mix(turfP, ground * mix(vec3(1.0), cob, 0.6), vBare);
 				float rocky = smoothstep(0.22, 0.78, gRock + (rk.g - 1.0) * 0.35 + (gD0.g - 0.5) * 0.3);
 				ground = mix(ground, mix(turfP, rockP, rocky), gClose * uTex);
@@ -396,15 +409,17 @@ vec3 detailOf(sampler2D t, vec2 uv) { return texture2D(t, uv).rgb / max(textureL
 	if (gNear > 0.0) {
 		float e = 1.0 / 256.0;
 		vec2 uv = vWPos.xz * 0.32;
-		float h0 = gD1.r + gD1.b * gRock;
+		vec4 t0 = texture2D(uDetail, uv);
+		float h0 = t0.r + t0.b * gRock;
 		vec4 tx = texture2D(uDetail, uv + vec2(e, 0.0));
 		vec4 tz = texture2D(uDetail, uv + vec2(0.0, e));
-		vec2 g = vec2(tx.r + tx.b * gRock - h0, tz.r + tz.b * gRock - h0) * (5.0 + 6.0 * gRock) * (1.0 - 0.6 * gClose);
+		vec2 g = vec2(tx.r + tx.b * gRock - h0, tz.r + tz.b * gRock - h0) * (5.0 + 6.0 * gRock) * (1.0 - 0.6 * gClose) * gTri.y;
 		if (gClose > 0.0) {
-			float hc = gD0.r - gD0.b * gRock * 0.6;
+			vec4 c0 = texture2D(uDetail, gCloseUv);
+			float hc = c0.r - c0.b * gRock * 0.6;
 			vec4 cx = texture2D(uDetail, gCloseUv + vec2(e, 0.0));
 			vec4 cz = texture2D(uDetail, gCloseUv + vec2(0.0, e));
-			g += (vec2(cx.r - cx.b * gRock * 0.6, cz.r - cz.b * gRock * 0.6) - hc) * (3.0 + 3.0 * gRock) * gClose * 0.6;
+			g += (vec2(cx.r - cx.b * gRock * 0.6, cz.r - cz.b * gRock * 0.6) - hc) * (3.0 + 3.0 * gRock) * gClose * 0.6 * gTri.y;
 		}
 		normal = normalize(normal + (viewMatrix * vec4(gPhotoN * 0.9 - vec3(g.x, 0.0, g.y), 0.0)).xyz * gNear);
 	}`);

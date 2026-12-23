@@ -14,14 +14,14 @@ const VERT = `
 	varying float vSeed;
 	varying float vDist;
 	float widthFor(float kind, float rel) {
-		return kind < 0.5 ? 0.2 + 0.98 * rel : kind < 1.5 ? 0.3 + 0.25 * rel : 0.7 + 0.9 * rel;
+		return kind < 0.5 ? 0.13 + 1.05 * rel : kind < 1.5 ? 0.3 + 0.25 * rel : 0.7 + 0.9 * rel;
 	}
 	void main() {
 		float rel = uRelease[int(aBed.x + 0.5)];
 		float depth = aBed.z - 1.0 + pow(widthFor(aBed.y, rel) / widthFor(aBed.y, 1.0), 1.9);
 		vWet = smoothstep(0.02, 0.18, depth) * (0.45 + 0.55 * rel) * step(0.02, rel);
 		// x: across, y: downstream, in sizes of the boulder.
-		vUv = vec2(position.x * 2.6, position.z * 7.5 + 2.2);
+		vUv = vec2(position.x * 2.6, position.z * 7.5 + 2.2) * 0.85;
 		vSeed = aFlow.w;
 		vec3 p = aAt;
 		p.xz += (aFlow.xy * vUv.y + vec2(-aFlow.y, aFlow.x) * vUv.x) * aFlow.z;
@@ -54,7 +54,8 @@ const FRAG = `
 		float inside = (1.0 - smoothstep(arm - 0.4, arm, abs(x))) * smoothstep(0.6, 1.1, y) * (1.0 - smoothstep(1.2, 4.0, y));
 		float t = uTime * 0.55;
 		float lace = texture2D(uNoise, vec2(y * 0.05 - t * 0.12 + vSeed, x * 0.1 + vSeed * 3.0)).g;
-		float white = clamp(collar * 0.95 + tail * 0.7 + inside * 0.3, 0.0, 0.95) * vWet;
+		collar *= 0.35 + 0.65 * smoothstep(0.35, 0.65, texture2D(uNoise, vec2(x * 0.17 + vSeed, y * 0.17 - t * 0.2)).r);
+		float white = clamp(collar * 0.62 + tail * 0.5 + inside * 0.25, 0.0, 0.95) * vWet;
 		float foam = smoothstep(1.0 - white - 0.15, 1.0 - white + 0.25, lace);
 		float a = max(foam * smoothstep(0.02, 0.2, white), white * white * 0.4);
 		vec3 light = uSunColor * mix(1.5, 0.95, uNight) * max(uSunDir.y, 0.0) + mix(uSkyHorizon, uSkyTop, 0.45) * mix(0.5, 1.3, uNight);

@@ -55,7 +55,7 @@ function colours(THREE) {
 	const c = (hex) => new THREE.Color(hex);
 	return {
 		concrete: c(0xb4b0a6), pale: c(0xc4c0b6), old: c(0x98948a), chute: c(0xb8b4aa),
-		road: c(0x4c4c4a), gravel: c(0x9c8f7a), track: c(0x93866f), riprap: c(0x8f877a), rock: c(0x948d82), soil: c(0x8d7d63),
+		road: c(0x4c4c4a), gravel: c(0x9c8f7a), track: c(0x8c8576), riprap: c(0x8f877a), rock: c(0x948d82), soil: c(0x8d7d63),
 		steel: c(0x59636b), gate: c(0x4d4a45), dark: c(0x15181b), rail: c(0xb8bcbd), pipe: c(0x8b9090),
 		house: c(0xc3bbaa), roof: c(0x77756f), window: c(0x2b3a45), white: c(0xe6e6e2), orange: c(0xc9672c),
 		car1: c(0x9a2f2a), car2: c(0xd8d8d4), car3: c(0x33475c),
@@ -713,7 +713,7 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 					const row = [ edge(-w * 0.85, 0.01), edge(-w * 0.35, 0.008), edge(w * 0.5, 0.013), edge(w * 0.9, 0.002) ];
 					const a = Math.abs(s - stops[0][1]);
 					if (prev) {
-						for (let j = 0; j < 3; j++) D.quad(prev.row[j], row[j], row[j + 1], prev.row[j + 1], j === 1 ? C.track : type === "rockfill" ? C.rock : C.soil, j === 1 ? MAT.ROAD : MAT.ROCKFILL, [ prev.a, j * w, FAR, 0 ], [ a, j * w, FAR, 0 ], [ a, j * w + w, FAR, 0 ], [ prev.a, j * w + w, FAR, 0 ]);
+						for (let j = 0; j < 3; j++) D.quad(prev.row[j], row[j], row[j + 1], prev.row[j + 1], j === 1 ? C.track : C.rock, j === 1 ? MAT.ROAD : MAT.ROCKFILL, [ prev.a, j * w, FAR, 0 ], [ a, j * w, FAR, 0 ], [ a, j * w + w, FAR, 0 ], [ prev.a, j * w + w, FAR, 0 ]);
 					}
 					prev = { row, a };
 				}
@@ -778,7 +778,9 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 		// Access road along the river bank to the powerhouse, with a guard rail on the river side.
 		{
 			const road = [];
-			for (let d = pad.d1 - 0.05; d < bs.canyon * 0.6; d += 0.09) {
+			// (Cache Creek comes in from the side a little below Indian Valley's.)
+			const end = r.id === "INV" ? 2.6 : bs.canyon * 0.6;
+			for (let d = pad.d1 - 0.05; d < end; d += 0.09) {
 				const v = bs.midAt(d) + pad.side * (bs.floorHalf + 0.3 + 0.12 * Math.sin(d * 1.7));
 				road.push([ u0 - d, v ]);
 			}
@@ -797,7 +799,7 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 	return {
 		detail,
 		info: {
-			type, crest, toePoint, center: bs.toWorld(muAxis, 0), height: crest - base, scale, concrete,
+			type, crest, toePoint, sheetHalf: chute || !overflow ? 0 : sw, center: bs.toWorld(muAxis, 0), height: crest - base, scale, concrete,
 			// The powerhouse at the toe (wildlife keeps clear of it).
 			powerhouse: [ ...at(phU, phV, phY), ph0.wid + 0.3, ph0.h * UP, ph0.len + 0.3 ],
 			toeU: muAxis - toe - TOE_OUT, faceBase, spillTop, spillBottom, halfWidth: hw, groundAt, chute, chuteWidth, chuteClear, lights,
@@ -838,13 +840,23 @@ const FOAM_FRAG = `
 		float n = noise(vec2(vUv.x * 46.0, vUv.y * 9.0 - t * 2.2)) * 0.5 + noise(vec2(vUv.x * 120.0, vUv.y * 17.0 - t * 3.1)) * 0.3 + noise(vec2(vUv.x * 17.0, vUv.y * 24.0 - t * 2.6)) * 0.2;
 		float a = 1.0;
 		float white = smoothstep(0.22, 0.62, n + 0.55 * fall);
+		float shade = 1.0;
 		if (vFlow.x < 0.5) {
-			// One tongue of water per bay, glassy at the lip, joining and whitening as it falls.
-			float bay = abs(fract(vUv.x * vFlow.y) - 0.5) * 2.0;
-			a = 1.0 - smoothstep(0.72, 0.94, bay) * (1.0 - smoothstep(0.1, 0.45, fall));
-			a *= smoothstep(0.0, 0.015, vUv.x) * smoothstep(1.0, 0.985, vUv.x);
-			a *= mix(0.7, 0.96, white) * mix(1.0, 0.55 + 0.45 * n, fall);
-			white *= 0.45 + 0.55 * smoothstep(0.02, 0.3, fall);
+			// One tongue of water per bay. At the lip it is a thin clear sheet with the concrete showing
+			// through; air breaks in lower down, sooner along some lines than others, in long streaks
+			// that slide down the face, until the foot of it is torn white.
+			float across = vUv.x * vFlow.y;
+			float bay = abs(fract(across) - 0.5) * 2.0;
+			float lines = noise(vec2(across * 11.0, vUv.y * 0.9 - t * 0.75)) * 0.5 + noise(vec2(across * 27.0 + 7.0, vUv.y * 1.7 - t * 1.25)) * 0.32 + noise(vec2(across * 63.0, vUv.y * 4.0 - t * 1.9)) * 0.18;
+			float starts = 0.06 + 0.5 * noise(vec2(across * 3.1, t * 0.05)) + 0.16 * noise(vec2(across * 14.0, 3.0));
+			float air = smoothstep(starts, starts + 0.5, fall);
+			// Pulses of thicker water run down the sheet.
+			float pulse = noise(vec2(across * 1.7, vUv.y * 5.5 - t * 2.1)) * 0.6 + noise(vec2(across * 6.0 + 3.0, vUv.y * 11.0 - t * 2.6)) * 0.4;
+			white = smoothstep(0.62 - 0.42 * air, 0.98 - 0.3 * air, lines + 0.22 * (pulse - 0.5)) * (0.25 + 0.75 * air);
+			a = 1.0 - smoothstep(0.72, 0.94, bay) * (1.0 - smoothstep(0.1, 0.5, fall));
+			a *= smoothstep(0.0, 0.03, vUv.x + (n - 0.5) * 0.03) * smoothstep(1.0, 0.97, vUv.x + (n - 0.5) * 0.03);
+			a *= mix(0.42 + 0.2 * lines, 0.7, air) + 0.3 * white;
+			shade = mix(0.62, 1.0, smoothstep(0.25, 0.75, lines * 0.6 + pulse * 0.4));
 		} else if (vFlow.x < 1.5) {
 			// Water drawn over the lip of the morning glory: smooth, then torn white, dark in the throat.
 			white = smoothstep(0.15, 0.75, fall) * (0.6 + 0.6 * n);
@@ -853,8 +865,8 @@ const FOAM_FRAG = `
 			a = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x) * (0.75 + 0.25 * n);
 			white = 0.7 + 0.3 * n;
 		}
-		vec3 col = mix(vec3(0.30, 0.45, 0.47), uColor * (0.78 + 0.22 * n), white);
-		col *= mix(1.0, 0.3, uNight);
+		vec3 col = mix(vec3(0.17, 0.27, 0.28), uColor * (0.7 + 0.2 * n), white) * shade;
+		col *= mix(vec3(1.0), vec3(0.17, 0.23, 0.36), uNight);
 		gl_FragColor = vec4(col, min(1.0, a * smoothstep(0.0, 0.35, vI)));
 		#include <tonemapping_fragment>
 		#include <encodings_fragment>

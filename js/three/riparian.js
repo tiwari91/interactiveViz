@@ -376,7 +376,10 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 		if (!tints.has(key)) {
 			const b = new THREE.Color(baseCrown[mesh]);
 			const t = new THREE.Color(hex);
-			tints.set(key, [ t.r / b.r, t.g / b.g, t.b / b.b ]);
+			// (leaves out of doors are greyer and darker than a paint chip)
+			const grey = t.r * 0.3 + t.g * 0.6 + t.b * 0.1;
+			const dull = (v, k) => (v + (grey * k - v) * 0.3) * 0.86;
+			tints.set(key, [ dull(t.r, 1.04) / b.r, dull(t.g, 1) / b.g, dull(t.b, 0.72) / b.b ]);
 		}
 		const t = tints.get(key);
 		return c.setRGB(t[0] * jit, t[1] * jit, t[2] * jit);

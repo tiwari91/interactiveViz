@@ -46,8 +46,9 @@ export const PRESETS = {
 		deep: 0x123f5a, shallow: 0x2f8a8c, oceanDeep: 0x173d57, oceanShallow: 0x2b6a84,
 	},
 	golden: {
-		label: "Golden hour", top: 0x41639e, horizon: 0xf0bd88, ground: 0x9a7a62, sun: [ -0.86, 0.2, 0.48 ], sunColor: 0xffc890, sunIntensity: 1.6, env: 0.45,
-		hemiSky: 0xd9d4d8, hemiGround: 0x4f4638, hemiIntensity: 0.25, fog: 0xe0bc9a, fogNear: 1000, fogFar: 3900, stars: 0,
+		label: "Golden hour", top: 0x41639e, horizon: 0xf0bd88, ground: 0x9a7a62, sun: [ -0.86, 0.2, 0.48 ], sunColor: 0xffc890, sunIntensity: 2.3, env: 0.95,
+		hemiSky: 0xd9d4d8, hemiGround: 0x6a5a46, hemiIntensity: 0.85, fog: 0xe0bc9a, fogNear: 1000, fogFar: 3900, stars: 0,
+		waterTop: 0x8fb2dc, waterHorizon: 0xf0cfae, waterSun: 0xffdcb4,
 		river: 0x4f97c4, riverHi: 0xffe2bf, glow: 0.1, border: 0xfff1de, borderOpacity: 0.5,
 		deep: 0x22465a, shallow: 0x4e7f88, oceanDeep: 0x1e3f57, oceanShallow: 0x40708a,
 	},
@@ -97,9 +98,9 @@ export function applyPreset(name, parts) {
 	scene.fog.near = p.fogNear;
 	scene.fog.far = p.fogFar;
 	water.uSunDir.value.copy(dir);
-	water.uSunColor.value.set(p.sunColor);
-	water.uSkyTop.value.set(p.top);
-	water.uSkyHorizon.value.set(p.horizon);
+	water.uSunColor.value.set(p.waterSun ?? p.sunColor);
+	water.uSkyTop.value.set(p.waterTop ?? p.top); // (what water mirrors and is lit by, where the dome's own colour leaves it black)
+	water.uSkyHorizon.value.set(p.waterHorizon ?? p.horizon);
 	water.uFogColor.value.set(p.fog);
 	water.uFogNear.value = p.fogNear;
 	water.uFogFar.value = p.fogFar;

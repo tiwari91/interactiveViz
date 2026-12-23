@@ -139,10 +139,12 @@ const FRAG_COLOR = `#include <color_fragment>
 		// Earthfill's downstream shell: rock and soil dressed with grass that follows the season,
 		// thicker low down and along the berms, rilled by rain, with stone drains at the groins.
 		vec2 ep = vec2(along, down);
-		float big = dn(ep * 1.7) * 0.55 + dn(ep * 4.6) * 0.3 + dn(ep * 13.0) * 0.15;
+		float big = dn(ep * 1.7) * 0.4 + dn(ep * 4.6) * 0.3 + dn(ep * 13.0) * 0.2 + dn(ep * 31.0) * 0.1;
 		float grain = dn(ep * 38.0);
-		vec3 soil = c * (0.8 + 0.4 * grain);
-		vec3 turf = mix(vec3(0.115, 0.145, 0.05), vec3(0.36, 0.28, 0.125), uGrass) * (0.75 + 0.5 * grain);
+		vec3 soil = mix(vec3(dot(c, vec3(0.34))) * vec3(1.03, 1.0, 0.94), c, 0.35) * (0.8 + 0.4 * grain);
+		vec3 turf = mix(vec3(0.115, 0.135, 0.062), vec3(0.285, 0.245, 0.155), uGrass) * (0.7 + 0.6 * grain);
+		// Bleached in one place, browner or still green in another.
+		turf *= mix(vec3(0.72, 0.78, 0.74), vec3(1.12, 1.06, 1.0), dn(ep * 2.7 + 9.0));
 		#ifdef PHOTO
 		vec3 stone = detailOf(u_rockfill, ep * 2.6) * 0.6 + detailOf(u_rockfill, ep * 0.9 + 0.4) * 0.4;
 		vec3 lawn = detailOf(u_slope, ep * 1.1);
@@ -153,7 +155,7 @@ const FRAG_COLOR = `#include <color_fragment>
 		float rill = smoothstep(0.66, 0.9, dn(vec2(along * 26.0, down * 1.4)));
 		// Placed in level lifts: the shell shows faint bands across the whole face.
 		soil *= 0.88 + 0.2 * dn(vec2(along * 0.6, down * 24.0));
-		float cover = smoothstep(0.4, 0.68, big + 0.1 * smoothstep(0.2, 1.0, down) - 0.12 * rill);
+		float cover = smoothstep(0.44, 0.62, big + 0.1 * smoothstep(0.2, 1.0, down) - 0.12 * rill);
 		c = mix(soil * (1.0 - 0.22 * rill), turf, cover * 0.72);
 		float groin = (1.0 - smoothstep(0.02, 0.07, above)) * 0.7;
 		c = mix(c, vec3(0.34, 0.32, 0.29) * (0.6 + 0.7 * dn(ep * 60.0)), groin * 0.85);

@@ -726,24 +726,6 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 				break;
 			}
 		}
-		// One that stops just short of another dam's river, below that dam, runs on into it.
-		if (!joins[di] && seq.length > 6) {
-			const [ ex, , ez ] = seq[seq.length - 1];
-			const [ px, , pz ] = seq[seq.length - 5];
-			let near = null;
-			for (const pts of trunk.values()) {
-				for (const t of pts) {
-					const d = Math.hypot(t.p[0] - ex, t.p[2] - ez);
-					if (d > 3.5 || (near && d >= near.d) || (t.p[0] - ex) * (ex - px) + (t.p[2] - ez) * (ez - pz) < 0) continue;
-					const o = list[t.di];
-					if (o.toLocal(ex, ez)[0] < o.dam.u) near = { ...t, d };
-				}
-			}
-			if (near) {
-				seq.push([ near.p[0], Math.min(seq[seq.length - 1][1], near.p[1]), near.p[2] ]);
-				joins[di] = list[near.di].r.id;
-			}
-		}
 		// The traced course follows the elevation grid cell by cell: smooth it at that scale (and blend
 		// the lead-in from the dam into it), keeping both ends and never letting it climb.
 		seq = smoothCourse(seq, ground, { radius: SMOOTH, climb: CLIMB * 0.97 });
@@ -754,6 +736,29 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			trunk.get(key).push({ p, di });
 		}
 	}
+
+	// One that stops just short of another dam's river, below that dam, runs on into it.
+	outSeq.forEach((seq, di) => {
+		if (joins[di] || seq.length < 7) return;
+		const [ ex, ey, ez ] = seq[seq.length - 1];
+		const [ px, , pz ] = seq[seq.length - 5];
+		let near = null;
+		outSeq.forEach((other, oi) => {
+			if (oi === di || joins[oi] === list[di].r.id || list[oi].toLocal(ex, ez)[0] > list[oi].dam.u) return;
+			for (const p of other) {
+				const d = Math.hypot(p[0] - ex, p[2] - ez);
+				if (d < 3.5 && (!near || d < near.d) && (p[0] - ex) * (ex - px) + (p[2] - ez) * (ez - pz) > 0) near = { p, d, oi };
+			}
+		});
+		if (!near) return;
+		const n = Math.max(1, Math.round(near.d / 0.3));
+		for (let k = 1; k <= n; k++) {
+			const x = ex + (near.p[0] - ex) * k / n;
+			const z = ez + (near.p[2] - ez) * k / n;
+			seq.push([ x, Math.min(Math.max(ground(x, z), near.p[1]), ey + CLIMB * 0.9), z ]);
+		}
+		joins[di] = list[near.oi].r.id;
+	});
 
 	// Inflow of each lake: traced from its upstream shore up the valley floor (lowest ground that
 	// never drops going upstream, so the river never climbs going down), then carried from the shore
@@ -903,7 +908,9 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			// A river that fades out (sinking into the valley floor) dwindles over its last stretch.
 			const total = st.length;
 			const dwindle = ending === "fade" ? (d) => 0.06 + 0.94 * smooth(0, 14, total - d) : () => 1;
-			const shape = (i, d) => sc * (0.55 + 0.45 * smooth(0, 3, d)) * (1 - 0.5 * smooth(5, 16, d)) * dwindle(d);
+			// (at least as wide as the water that falls over a concrete dam's crest)
+			const foot = Math.max(0.55, Math.min(1.2, (info.sheetHalf ?? 0) / sc));
+			const shape = (i, d) => sc * (foot + (1 - foot) * smooth(0, 3, d)) * (1 - 0.5 * smooth(5, 16, d)) * dwindle(d);
 			const [ ax, az ] = [ seq[4][0] - seq[0][0], seq[4][2] - seq[0][2] ];
 			const out0 = [ ax / Math.hypot(ax, az), az / Math.hypot(ax, az) ];
 			strips.push({ ...st, kind: KIND.OUTFLOW, dam: di, taper: [ false, ending === "fade" ], centre: seq, shape, sample: (x, z, y) => {

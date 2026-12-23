@@ -11,11 +11,11 @@ const EDGE = 0.6;
 export const BANK = 1.45;
 
 // Half-width of the water for a release, by kind of strip (outflow, inflow, chute, main river).
-export const widthFor = (kind, rel) => (kind === 0 ? 0.2 + 0.98 * rel : kind === 1 ? 0.3 + 0.25 * rel : kind === 2 ? 1 : 0.7 + 0.9 * rel);
+export const widthFor = (kind, rel) => (kind === 0 ? 0.13 + 1.05 * rel : kind === 1 ? 0.3 + 0.25 * rel : kind === 2 ? 1 : 0.7 + 0.9 * rel);
 
 const WIDTH_GLSL = `
 	float widthFor(float kind, float rel) {
-		return kind < 0.5 ? 0.2 + 0.98 * rel : kind < 1.5 ? 0.3 + 0.25 * rel : kind < 2.5 ? 1.0 : 0.7 + 0.9 * rel;
+		return kind < 0.5 ? 0.13 + 1.05 * rel : kind < 1.5 ? 0.3 + 0.25 * rel : kind < 2.5 ? 1.0 : 0.7 + 0.9 * rel;
 	}
 	// How full the channel is, 0..1: the level at which the water is as wide as the release makes it.
 	float stageOf(float kind, float rel) {
@@ -224,7 +224,7 @@ const FRAG = `
 		float wide = max(gHalf * ${EDGE.toFixed(2)}, 0.15);
 		float tail = kind < 0.5 ? smoothstep(0.02, 0.35, rel) : 0.0;
 		float reach = gAlong / wide + (gN2.b - 0.5) * 1.4 + 1.1 * abs(s - gThread);
-		float churn = tail * (1.0 - smoothstep(0.5, 1.6 + 1.6 * rel, reach));
+		float churn = tail * (1.0 - smoothstep(0.6, 1.8 + 1.9 * rel, reach));
 		float wake = tail * exp(-max(gAlong / wide - 1.0, 0.0) / (1.6 + 2.6 * rel)) * mid;
 		// Ripples: long and glassy in the pools, short and steep where the river works.
 		float rough = 0.05 + 0.13 * riffle + 0.25 * drop + 0.3 * churn + 0.08 * rel;
@@ -265,7 +265,7 @@ const FRAG = `
 
 		// ---- White water. How much of the surface is white, then the lace of the foam itself.
 		float shallow = 1.0 - smoothstep(0.04, 0.4, depth / max(full, 0.15));
-		float white = riffle * (0.08 + 0.3 * rel) * (0.45 + 0.9 * shallow) + drop * (0.62 + 0.25 * rel) + churn * (0.5 + 0.3 * rel) * (0.5 + 0.5 * mid);
+		float white = riffle * (0.08 + 0.3 * rel) * (0.45 + 0.9 * shallow) + drop * (0.62 + 0.25 * rel) + churn * (0.62 + 0.34 * rel) * (0.5 + 0.5 * mid);
 		// Threads of foam that drift on from it down the current.
 		float threads = smoothstep(0.6, 0.95, texture2D(uNoise, vec2(m0.x * 0.13, x * 0.7 + gN1.r * 0.3)).a);
 		white += threads * (0.02 + 0.07 * rel) * mid;
@@ -279,7 +279,7 @@ const FRAG = `
 		white *= 0.3 + 1.4 * smoothstep(0.2, 0.75, boil);
 		// Down the chute: glassy and dark over the crest, then streaks of air that take over the sheet.
 		float streak = smoothstep(0.3, 0.75, texture2D(uNoise, vec2(gAlong * 0.12 - uTime * 0.55, x * 1.7)).a);
-		white = mix(white, 0.08 + 0.62 * smoothstep(0.3, 5.0, gAlong) * (0.45 + 0.75 * streak), lined);
+		white = mix(white, 0.1 + 0.8 * smoothstep(0.2, 3.5, gAlong) * (0.5 + 0.6 * streak), lined);
 		white += runOut * (0.3 + 0.35 * boil) * smoothstep(0.0, 0.3, d);
 		white = clamp(white, 0.0, 0.92);
 		if (white > 0.015) {
@@ -332,7 +332,7 @@ const FRAG = `
 		float rocky = smoothstep(0.32, 0.62, hill + (tuft.g - 0.5) * 0.25) * (1.0 - step(2.5, kind));
 		ground = mix(ground, mix(soil, stoneC * vec3(0.85, 0.82, 0.8), rocky), outside * 0.8);
 		float grassy = smoothstep(0.42, 0.6, tuft.b * 0.45 + tuft.r * 0.35 + 0.3 * smoothstep(-0.05, -0.6, z) + 0.12 * smoothstep(0.12, 0.4, up));
-		vec3 green = mix(vec3(0.045, 0.06, 0.024), vec3(0.15, 0.128, 0.062), uDryG * 0.75) * (0.5 + 1.0 * tuft.b);
+		vec3 green = mix(vec3(0.052, 0.062, 0.03), vec3(0.17, 0.145, 0.085), uDryG * 0.85) * (0.5 + 1.0 * tuft.b);
 		ground = mix(ground, green, grassy * smoothstep(0.1, 0.35, up) * (0.25 + 0.75 * outside) * (1.0 - 0.9 * rocky));
 		ground *= landLight(bankN, shade);
 		// Dry run-out below a spillway: a stony bed that wets as the spill starts.
@@ -343,7 +343,7 @@ const FRAG = `
 		// ---- Where the strip ends and the land begins
 		float rim = 1.0 - abs(side);
 		float thin = smoothstep(0.02, 0.36, rim + (tuft.r - 0.5) * 0.3);
-		float margin = mix(thin * (0.35 + 0.65 * grassy) * (1.0 - rocky), 1.0, smoothstep(mix(-0.5, -0.3, rocky), -0.12, z + (tuft.b - 0.5) * 0.25 * rocky));
+		float margin = mix(thin * thin * (0.15 + 0.85 * grassy) * 0.8 * (1.0 - rocky), 1.0, smoothstep(mix(-0.5, -0.3, rocky), -0.12, z + (tuft.b - 0.5) * 0.25 * rocky));
 		margin *= smoothstep(0.0, 0.08, rim);
 		float edge = mix(mix(margin, 1.0, wet), 1.0 - smoothstep(0.97, 1.0, abs(side)), lined);
 		// The river that joins another gives way to the bigger one's current.

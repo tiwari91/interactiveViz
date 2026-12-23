@@ -43,8 +43,11 @@ const PATH_VERT = `
 	uniform vec2 uRes;
 	uniform float uWidth;
 	varying float vAlong;
+	varying float vFar;
 	void main() {
 		vAlong = aAlong;
+		// (a mark for the map: beside a lake it would only be black strokes across the water)
+		vFar = smoothstep(45.0, 110.0, distance(cameraPosition, (modelMatrix * vec4(position, 1.0)).xyz));
 		vec4 c = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 		vec4 n = projectionMatrix * modelViewMatrix * vec4(aNext, 1.0);
 		vec2 a = c.xy / max(c.w, 1e-4) * uRes;
@@ -58,9 +61,11 @@ const PATH_FRAG = `
 	uniform vec3 uColor;
 	uniform float uA;
 	varying float vAlong;
+	varying float vFar;
 	void main() {
+		if (vFar < 0.01) discard;
 		if (fract(vAlong * 0.22) > 0.62) discard;
-		gl_FragColor = vec4(uColor, uA);
+		gl_FragColor = vec4(uColor, uA * vFar);
 	}`;
 
 export function createDroughtFx(THREE, { data, basins, world, container, labels, groundLocal, vScale, terrain, shared, quality, reduced, layer }) {

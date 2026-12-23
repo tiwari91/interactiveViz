@@ -14,6 +14,7 @@
 import { fbm, hash2 } from "./world.js";
 import { vegetation } from "./terrain.js";
 import { regionOf } from "./regions.js";
+import { CLOSE_V } from "./basins.js";
 import { foliageTexture, grassTuft, leafyTree, needleTree } from "./foliage.js";
 
 // Trees shrink to nothing between these distances (nearer on Low quality).
@@ -219,6 +220,7 @@ function fadeByDistance(mat, near, far, ease = true) {
 	return mat;
 }
 
+const SUNK = 0.5;
 // A boulder: a ball cut by a few planes, whose edges the river has worn round, with shallow dents.
 // Vertices are shared, so it shades smoothly.
 function stone(THREE, seed, detail) {
@@ -275,7 +277,7 @@ function rockShader(mat, photo, scale, wet) {
 			vec3 rockC = texture2D(u_cliff, rockQ.zy).rgb * rockW.x + texture2D(u_cliff, rockQ.xz).rgb * rockW.y + texture2D(u_cliff, rockQ.xy).rgb * rockW.z;
 			float rockL = dot(rockC, vec3(0.35, 0.5, 0.15));
 			diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(rockL) * vec3(1.02, 1.0, 0.96), rockC, 0.22) * 3.4, uTex);
-			${wet ? "float rockWet = 1.0 - smoothstep(0.1, 0.24, vRockUp + (rockL - 0.25) * 0.5);\ndiffuseColor.rgb *= mix(1.0, 0.34, rockWet) * (1.0 + 0.25 * smoothstep(0.24, 0.6, vRockUp));" : ""}`)
+			${wet ? `float rockWet = 1.0 - smoothstep(${(SUNK - 0.2).toFixed(2)}, ${(SUNK - 0.04).toFixed(2)}, vRockUp + (rockL - 0.25) * 0.5);\ndiffuseColor.rgb *= mix(1.0, 0.34, rockWet) * (1.0 + 0.25 * smoothstep(${(SUNK - 0.04).toFixed(2)}, 0.8, vRockUp));` : ""}`)
 			.replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${wet ? "roughnessFactor = mix(roughnessFactor, 0.3, rockWet);" : ""}`);
 	};
 	mat.customProgramCacheKey = () => `rock${scale}${wet}`;
@@ -640,9 +642,10 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 		}
 		for (const b of cell.boulders) {
 			e.set((b.tone - 0.5) * 0.9, b.turn, (0.5 - b.tone) * 0.7);
-			// Partly sunk in the bed, some of them nearly awash.
-			const sunk = 0.12 + 0.4 * ((b.tone * 7.31) % 1);
-			m4.compose(v.set(b.x, b.y - sunk * b.size * 0.8, b.z), q.setFromEuler(e), s.set(b.size, b.size * (0.7 + 0.5 * ((b.tone * 3.7) % 1)), b.size * (0.75 + 0.5 * ((b.turn * 5.3) % 1))));
+			// Partly sunk in the bed: the water stands SUNK of its height up it (the close view flattens
+			// the land under it by CLOSE_V, not the boulder itself).
+			const tallness = b.size * (0.7 + 0.5 * ((b.tone * 3.7) % 1));
+			m4.compose(v.set(b.x, b.y - SUNK * tallness / CLOSE_V, b.z), q.setFromEuler(e), s.set(b.size, tallness, b.size * (0.75 + 0.5 * ((b.turn * 5.3) % 1))));
 			add("boulder", c.setHSL(0.07 + 0.03 * b.tone, 0.1, 0.13 + 0.13 * b.tone));
 		}
 		for (const [ x, z, t ] of cell.tufts) {

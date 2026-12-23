@@ -332,7 +332,7 @@ const FRAG = `
 		float rocky = smoothstep(0.32, 0.62, hill + (tuft.g - 0.5) * 0.25) * (1.0 - step(2.5, kind));
 		ground = mix(ground, mix(soil, stoneC * vec3(0.85, 0.82, 0.8), rocky), outside * 0.8);
 		float grassy = smoothstep(0.42, 0.6, tuft.b * 0.45 + tuft.r * 0.35 + 0.3 * smoothstep(-0.05, -0.6, z) + 0.12 * smoothstep(0.12, 0.4, up));
-		vec3 green = mix(vec3(0.052, 0.062, 0.03), vec3(0.17, 0.145, 0.085), uDryG * 0.85) * (0.5 + 1.0 * tuft.b);
+		vec3 green = mix(vec3(0.082, 0.088, 0.048), vec3(0.17, 0.145, 0.085), uDryG * 0.85) * (0.5 + 1.0 * tuft.b);
 		ground = mix(ground, green, grassy * smoothstep(0.1, 0.35, up) * (0.25 + 0.75 * outside) * (1.0 - 0.9 * rocky));
 		ground *= landLight(bankN, shade);
 		// Dry run-out below a spillway: a stony bed that wets as the spill starts.
@@ -343,7 +343,7 @@ const FRAG = `
 		// ---- Where the strip ends and the land begins
 		float rim = 1.0 - abs(side);
 		float thin = smoothstep(0.02, 0.36, rim + (tuft.r - 0.5) * 0.3);
-		float margin = mix(thin * thin * (0.15 + 0.85 * grassy) * 0.8 * (1.0 - rocky), 1.0, smoothstep(mix(-0.5, -0.3, rocky), -0.12, z + (tuft.b - 0.5) * 0.25 * rocky));
+		float margin = mix(thin * thin * (0.15 + 0.85 * grassy) * 0.6 * (1.0 - rocky), 1.0, smoothstep(mix(-0.5, -0.3, rocky), -0.12, z + (tuft.b - 0.5) * 0.25 * rocky));
 		margin *= smoothstep(0.0, 0.08, rim);
 		float edge = mix(mix(margin, 1.0, wet), 1.0 - smoothstep(0.97, 1.0, abs(side)), lined);
 		// The river that joins another gives way to the bigger one's current.

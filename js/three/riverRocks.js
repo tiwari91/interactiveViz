@@ -94,7 +94,7 @@ export function createRiverRocks(THREE, strips, { dams, release, shared, texture
 				const y = st.sample(x, z, st.centre[i][1]) + 0.03;
 				const size = (0.013 + 0.05 * Math.pow(g(4), 3.6)) * Math.min(1, 0.45 + half / (full * 1.2)) * (1 + 0.4 * rapid);
 				rocks.push({ x, y, z, size, turn: g(5) * 6.28, tone: g(6) });
-				if (t < 0.95 && size > 0.022) wakes.push({ x, y, z, size, dx: sz, dz: -sx, seed: g(7), dam: st.dam, kind: st.kind, bed: 1 - t * t });
+				if (t < 0.72 && size > 0.022 && st.fall[i] < 0.12) wakes.push({ x, y, z, size, dx: sz, dz: -sx, seed: g(7), dam: st.dam, kind: st.kind, bed: 1 - t * t });
 			}
 		}
 	}

@@ -182,7 +182,7 @@ const FRAG_COLOR = `#include <color_fragment>
 		float damp = 1.0 - smoothstep(0.01, 0.07 + 0.05 * dn(vec2(along * 9.0, 3.0)), vOver);
 		float rings = 0.94 + 0.1 * dn(vec2(along * 0.7, down * 42.0));
 		// Above that line the face has only weathered; along it runs a thin dark scum mark.
-		c = mix(c * 0.8, mix(c, vec3(0.74, 0.71, 0.63), 0.72) * rings, full);
+		c = mix(c * 0.8, mix(c, vec3(0.6, 0.57, 0.5), 0.6) * rings, full);
 		c *= 1.0 - 0.35 * full * (1.0 - smoothstep(0.02, 0.07, down - 0.12));
 		c *= mix(vec3(1.0), vec3(0.42, 0.42, 0.38), damp);
 	}

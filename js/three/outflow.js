@@ -850,7 +850,16 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			const total = st.length;
 			const dwindle = ending === "fade" ? (d) => 0.06 + 0.94 * smooth(0, 14, total - d) : () => 1;
 			const shape = (i, d) => sc * (0.55 + 0.45 * smooth(0, 3, d)) * (1 - 0.5 * smooth(5, 16, d)) * dwindle(d);
-			strips.push({ ...st, kind: KIND.OUTFLOW, dam: di, taper: [ false, ending === "fade" ], centre: seq, shape, sample: drawn });
+			const [ ax, az ] = [ seq[4][0] - seq[0][0], seq[4][2] - seq[0][2] ];
+			const out0 = [ ax / Math.hypot(ax, az), az / Math.hypot(ax, az) ];
+			strips.push({ ...st, kind: KIND.OUTFLOW, dam: di, taper: [ false, ending === "fade" ], centre: seq, shape, sample: (x, z, y) => {
+				// At the foot of the dam the water is level from bank to bank and lies on the true ground,
+				// where the wall's toe was set.
+				const own = router.surface(x, z) + router.OFFSET;
+				const down = Math.max(0, (x - seq[0][0]) * out0[0] + (z - seq[0][2]) * out0[1]);
+				const level = Math.min(own, y + 0.01);
+				return level + (drawn(x, z) - level) * smooth(0.2, 2, down);
+			} });
 			lengths[di] = st.length;
 			const end = seq[seq.length - 1];
 			const next = list.find((o) => o !== b && o.sOf(...o.toLocal(end[0], end[2])) < 1.4);
@@ -1055,7 +1064,13 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		r.after = st;
 		r.seq = [ ...st.centre.filter((_, i) => st.length - st.alongs[i] < LAP && i < st.centre.length - 1), ...r.seq.slice(1) ];
 	}
-	for (const r of mainRuns) r.seq = smoothCourse(r.seq, (x, z) => ground2(x, z) + router.OFFSET, { radius: SMOOTH * 1.5, spacing: 0.5 });
+	for (const r of mainRuns) {
+		const smoothed = (radius) => smoothCourse(r.seq, (x, z) => ground2(x, z) + router.OFFSET, { radius, spacing: 0.5 });
+		// (Not so smooth that it cuts the corner where it takes over from the outflow.)
+		const e = r.after?.centre[r.after.rows - 1];
+		const off = (seq) => e ? Math.min(...seq.map((p) => Math.hypot(p[0] - e[0], p[2] - e[2]))) : 0;
+		r.seq = [ 1.5, 0.9, 0.5 ].map((k) => () => smoothed(SMOOTH * k)).reduce((seq, next) => seq && off(seq) < 0.6 ? seq : next(), null);
+	}
 	for (const { line, di, wide, seq, taper, after } of mainRuns) {
 		{
 			// The ribbon carries the main stem from close up to the state view (where a cheap line

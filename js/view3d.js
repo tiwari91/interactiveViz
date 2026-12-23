@@ -122,7 +122,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		const snow = createSnow(THREE, terrain.grid, { sunDir: shared.uSunDir, quality: ui.quality });
 		const lakes = createLakes(THREE, basins, shared);
 		const ocean = createOcean(THREE, shared);
-		const dams = createDams(THREE, data, basins, world, ui.quality);
+		const dams = createDams(THREE, data, basins, world, ui.quality, terrain.photo);
 		dams.useLevels(terrain.uniforms.uLevels.value);
 		const links = createGaugeLinks(THREE, data, world, basins);
 		const outflow = createOutflow(THREE, basins, dams, world, shared, ui.quality);
@@ -474,7 +474,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			const sl = Math.hypot(sunD.x, sunD.z) || 1;
 			let dir = null;
 			let bestScore = -Infinity;
-			for (const side of [ 0.5, -0.5, 0.85, -0.85 ]) {
+			for (const side of [ 0.35, -0.35, 0.6, -0.6 ]) {
 				const c = [ -b.eu[0] * 0.85 + b.ev[0] * side, -b.eu[1] * 0.85 + b.ev[1] * side ];
 				const cl = Math.hypot(c[0], c[1]);
 				const along = (c[0] * sunD.x + c[1] * sunD.z) / (cl * sl);
@@ -485,12 +485,13 @@ export function createView3D(container, data, store, tooltip, audio) {
 				}
 			}
 			const [ dx, dz ] = info.center;
-			// Far enough to take in the dam, most of the lake behind it and the river below.
-			const dist = 6 + Math.max(info.halfWidth * 2.5, b.Lu * 1.1);
+			// Close on the dam in its canyon, the lake running back behind it and the river below.
+			const dist = 4.5 + info.halfWidth * 2.4 + b.Lu * 0.12;
 			const k = scaleFor(dist);
-			const target = [ dx + (b.cx - dx) * 0.4, (info.crest - info.height * 0.35) * k, dz + (b.cz - dz) * 0.4 ];
+			const target = [ dx + (b.cx - dx) * 0.03, (info.crest - info.height * 0.3) * k, dz + (b.cz - dz) * 0.03 ];
 			const relief = Math.max(0, ringGround(target[0], target[2], Math.max(4, dist * 0.6)) / vScale * k - target[1]) / dist;
-			return { target, dist, polar: polarFor(dist, relief), az: Math.atan2(dir[0], dir[1]) };
+			// (lower than the usual tilt: the dam's face should stand up in the picture)
+			return { target, dist, polar: polarFor(dist, relief * 0.4) + 0.14, az: Math.atan2(dir[0], dir[1]) };
 		}
 		function focus(id) {
 			if (!basins.byId.get(id)) return;
@@ -555,10 +556,14 @@ export function createView3D(container, data, store, tooltip, audio) {
 			// Below the usual closest zoom (street level near a lake) the fixed margins and sample
 			// radii shrink with the distance, so the camera can come down to a few hundred metres.
 			const c = Math.min(1, dist / MIN_DIST);
-			const margin = 1.5 * c + dist * 0.05;
+			const low = inCanyon(p, t);
+			const margin = (1.5 * c + dist * 0.05) * (1 - 0.92 * low);
 			// Close in, stay well above the local terrain: at least 40% of the distance to the
 			// target above the highest ground round the camera, so a view never sits beside cliffs.
+			// Looking at a dam from the canyon below it, the walls may stand beside and above the camera:
+			// there it only keeps clear of the ground right under it.
 			let need = dist < 120 ? ringGround(p.x, p.z, Math.max(3 * c, dist * 0.35), top) + dist * 0.4 : -Infinity;
+			if (low > 0) need += (ringGround(p.x, p.z, 0.5, top) + dist * 0.09 - need) * low;
 			const side = 2 * c;
 			for (const f of CLEAR_F) {
 				const x = t.x + (p.x - t.x) * f;
@@ -568,6 +573,22 @@ export function createView3D(container, data, store, tooltip, audio) {
 				need = Math.max(need, t.y + (g + margin * f - t.y) / f);
 			}
 			return need;
+		}
+		// How far (0..1) a view is one of a dam's face, from within the canyon below it.
+		function inCanyon(p, t) {
+			let k = 0;
+			for (const b of basins.basins) {
+				if (Math.abs(p.x - b.cx) > b.reach || Math.abs(p.z - b.cz) > b.reach) continue;
+				const [ u, v ] = b.toLocal(p.x, p.z);
+				const d = b.u0 - u;
+				if (d < 0.3 || d > 24) continue;
+				const [ tu, tv ] = b.toLocal(t.x, t.z);
+				const hw = b.dam.halfWidth;
+				const at = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(tu - b.u0) - b.run, (Math.abs(tv) - hw) * 1.2), 0.6, 1.6);
+				const inside = 1 - THREE.MathUtils.smoothstep(Math.abs(v - b.midAt(Math.min(d, b.canyon))), hw * 0.75, hw * 1.35 + 0.5);
+				k = Math.max(k, at * inside);
+			}
+			return k;
 		}
 		function keepAbove() {
 			const p = sc.camera.position;

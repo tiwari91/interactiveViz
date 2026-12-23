@@ -1,6 +1,7 @@
 // Terrain: a displaced, vertex-coloured mesh over the ETOPO grid (wet and dry
 // palettes blended by statewide storage), high-resolution basin patches around
 // each reservoir, and the state border draped on top.
+import { photoTextures } from "./damMaterials.js";
 import { californiaMask, fbm, hash2 } from "./world.js";
 
 const smoothstep = (a, b, x) => {
@@ -139,8 +140,10 @@ export function detailTexture(THREE, size = 256) {
 	return tex;
 }
 
-function material(THREE, uniforms) {
+function material(THREE, uniforms, photo) {
 	const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 });
+	const high = Boolean(uniforms.uClose.value);
+	if (high) mat.defines = { ...mat.defines, PHOTO: "" };
 	mat.onBeforeCompile = (shader) => {
 		shader.uniforms.uDry = uniforms.uDry;
 		shader.uniforms.uDetail = uniforms.uDetail;
@@ -154,10 +157,11 @@ function material(THREE, uniforms) {
 		shader.uniforms.uCloud = uniforms.uCloud;
 		shader.uniforms.uLevels = uniforms.uLevels;
 		shader.uniforms.uClose = uniforms.uClose;
+		Object.assign(shader.uniforms, photo);
 		shader.vertexShader = shader.vertexShader
 			.replace("#include <common>", "#include <common>\nattribute vec3 colorDry;\nattribute float bare;\nattribute float lake;\nuniform sampler2D uLevels;\nvarying float vAbove;\nuniform float uDry;\nvarying vec3 vWPos;\nvarying vec3 vWN;\nvarying float vBare;\nvarying float vLY;")
 			.replace("#include <color_vertex>", "#include <color_vertex>\n\tvColor.rgb = mix(color.rgb, colorDry, uDry);\n\tvBare = bare;\n\tvAbove = lake < 0.0 ? 9.0 : position.y - texture2D(uLevels, vec2((lake + 0.5) / 64.0, 0.5)).r;")
-			.replace("#include <beginnormal_vertex>", "#include <beginnormal_vertex>\n\tvWN = normalize(objectNormal);")
+			.replace("#include <beginnormal_vertex>", "#include <beginnormal_vertex>\n\t// Close in, where the relief is flattened, steepness is judged nearer to what is seen.\n\tvWN = normalize(vec3(objectNormal.x, objectNormal.y / mix(1.0, modelMatrix[1][1], 0.75), objectNormal.z));")
 			.replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\n\tvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\n\tvLY = transformed.y;");
 		// Close-up detail: grass grain and tufts on gentle ground, cracked rock on steep ground,
 		// from a mipmapped detail texture at two scales, plus matching bumps. Fades with distance.
@@ -184,11 +188,21 @@ vec4 gD1;
 uniform float uClose;
 float gClose;
 vec2 gCloseUv;
-vec4 gD0;`)
+vec4 gD0;
+vec3 gPhotoN;
+#ifdef PHOTO
+uniform float uTex;
+uniform sampler2D u_cliff;
+uniform sampler2D u_cliffN;
+uniform sampler2D u_slope;
+uniform sampler2D u_rockfill;
+vec3 detailOf(sampler2D t, vec2 uv) { return texture2D(t, uv).rgb / max(textureLod(t, uv, 9.0).rgb, vec3(0.01)); }
+#endif`)
 			.replace("#include <color_fragment>", `#include <color_fragment>
 	{
 		float dist = length(cameraPosition - vWPos);
 		gNear = 1.0 - smoothstep(70.0, 520.0, dist);
+		gPhotoN = vec3(0.0);
 		gD1 = texture2D(uDetail, vWPos.xz * 0.32);
 		vec4 d2 = texture2D(uDetail, vWPos.xz * 0.055 + 0.37);
 		float slope = 1.0 - normalize(vWN).y;
@@ -283,7 +297,42 @@ vec4 gD0;`)
 			grass = mix(grass, vec3(0.2, 0.145, 0.09) * mix(0.8, 1.2, gD0.r), smoothstep(0.58, 0.75, gD0.g) * (0.18 + 0.3 * uGold) * veg * (1.0 - conifer));
 			grass = mix(ground * mix(0.86, 1.14, gD0.r), grass, veg);
 			vec3 stone = ground * mix(0.72, 1.26, gD0.r) * (1.0 - 0.5 * smoothstep(0.55, 0.95, gD0.b));
-			ground = mix(ground, mix(grass, stone, smoothstep(0.35, 0.65, gRock)), gClose);
+			ground = mix(ground, mix(grass, stone, smoothstep(0.35, 0.65, gRock)), gClose * ${high ? "(1.0 - uTex)" : "1.0"});
+			#ifdef PHOTO
+			if (uTex > 0.0) {
+				// Photographed rock on the canyon walls, laid on the two upright planes and blended by
+				// which way the face looks; aerial photo detail on the gentler, planted ground.
+				vec3 N = normalize(vWN);
+				vec2 side = pow(abs(N.xz), vec2(3.0)) + 1e-4;
+				side /= side.x + side.y;
+				vec2 ux = vec2(vWPos.z, vWPos.y);
+				vec2 uz = vec2(vWPos.x, vWPos.y);
+				float top = smoothstep(0.62, 0.92, N.y);
+				vec3 wall = texture2D(u_cliff, ux * 0.55).rgb * side.x + texture2D(u_cliff, uz * 0.55).rgb * side.y;
+				vec3 wall2 = texture2D(u_cliff, ux * 1.9 + 0.3).rgb * side.x + texture2D(u_cliff, uz * 1.9 + 0.3).rgb * side.y;
+				vec3 flatR = texture2D(u_cliff, vWPos.xz * 0.62 + 0.17).rgb;
+				vec3 mean = max(textureLod(u_cliff, vec2(0.5), 9.0).rgb, vec3(0.01));
+				vec3 rk = mix(wall, flatR, top) / mean * mix(vec3(1.0), wall2 / mean, 0.55);
+				// Foothill greenstone and granite: greyer than the photo's own sandstone.
+				vec3 greyR = mix(vec3(0.205, 0.19, 0.165), vec3(0.3, 0.255, 0.2), smoothstep(0.3, 0.7, d3.g));
+				vec3 rockP = greyR * mix(vec3(dot(rk, vec3(0.333))), rk, 0.55) * mix(0.7, 1.2, d2.g);
+				rockP = mix(rockP, ground * rk, 0.25 + 0.5 * vBare);
+				// Lichen and dry grass in the cracks and on ledges.
+				rockP = mix(rockP, ground * 0.8, 0.45 * smoothstep(0.5, 0.75, gD0.g) * (1.0 - vBare));
+				vec3 sl = detailOf(u_slope, vWPos.xz * 0.42) * 0.55 + detailOf(u_slope, vWPos.xz * 1.35 + 0.4) * 0.45;
+				vec3 turfP = ground * mix(vec3(dot(sl, vec3(0.333))), sl, 0.45) * mix(0.92, 1.1, gD0.r);
+				// Bare banks: cobbles and weathered clay.
+				vec3 cob = detailOf(u_rockfill, vWPos.xz * 0.9);
+				turfP = mix(turfP, ground * mix(vec3(1.0), cob, 0.6), vBare);
+				float rocky = smoothstep(0.3, 0.62, gRock + (rk.g - 1.0) * 0.35 + (gD0.g - 0.5) * 0.3);
+				ground = mix(ground, mix(turfP, rockP, rocky), gClose * uTex);
+				vec3 nx = texture2D(u_cliffN, ux * 0.55).xyz * 2.0 - 1.0;
+				vec3 nz = texture2D(u_cliffN, uz * 0.55).xyz * 2.0 - 1.0;
+				vec3 nt = texture2D(u_cliffN, vWPos.xz * 0.62 + 0.17).xyz * 2.0 - 1.0;
+				vec3 w = vec3(0.0, nx.y, nx.x) * side.x + vec3(nz.x, nz.y, 0.0) * side.y;
+				gPhotoN = mix(w, vec3(nt.x, 0.0, -nt.y), top) * rocky * gClose * uTex;
+			}
+			#endif
 		}
 		diffuseColor.rgb = mix(c, ground, gNear);
 		// Drifting cloud shadows (High quality, day): soft patches about 10 km across moving with
@@ -341,14 +390,14 @@ vec4 gD0;`)
 		float h0 = gD1.r + gD1.b * gRock;
 		vec4 tx = texture2D(uDetail, uv + vec2(e, 0.0));
 		vec4 tz = texture2D(uDetail, uv + vec2(0.0, e));
-		vec2 g = vec2(tx.r + tx.b * gRock - h0, tz.r + tz.b * gRock - h0) * (5.0 + 6.0 * gRock);
+		vec2 g = vec2(tx.r + tx.b * gRock - h0, tz.r + tz.b * gRock - h0) * (5.0 + 6.0 * gRock) * (1.0 - 0.6 * gClose);
 		if (gClose > 0.0) {
 			float hc = gD0.r - gD0.b * gRock * 0.6;
 			vec4 cx = texture2D(uDetail, gCloseUv + vec2(e, 0.0));
 			vec4 cz = texture2D(uDetail, gCloseUv + vec2(0.0, e));
-			g += (vec2(cx.r - cx.b * gRock * 0.6, cz.r - cz.b * gRock * 0.6) - hc) * (3.0 + 3.0 * gRock) * gClose;
+			g += (vec2(cx.r - cx.b * gRock * 0.6, cz.r - cz.b * gRock * 0.6) - hc) * (3.0 + 3.0 * gRock) * gClose * 0.6;
 		}
-		normal = normalize(normal - (viewMatrix * vec4(g.x, 0.0, g.y, 0.0)).xyz * gNear);
+		normal = normalize(normal + (viewMatrix * vec4(gPhotoN * 0.9 - vec3(g.x, 0.0, g.y), 0.0)).xyz * gNear);
 	}`);
 	};
 	return mat;
@@ -466,14 +515,15 @@ export function createTerrain(THREE, data, world, basins, quality) {
 	levels.needsUpdate = true;
 	const uniforms = { uDry: { value: 0.4 }, uDetail: { value: detail }, uNight: { value: 0 }, uGold: { value: 0.5 },
 		uFrontA: { value: null }, uFrontB: { value: null }, uFrontMix: { value: 1 }, uFrontOn: { value: 0 }, uFTime: { value: 0 }, uCloud: { value: 0 }, uLevels: { value: levels }, uClose: { value: quality === "high" ? 1 : 0 } };
-	const mat = material(THREE, uniforms);
+	const photo = photoTextures(THREE, quality);
+	const mat = material(THREE, uniforms, photo);
 	const mesh = new THREE.Mesh(geom, mat);
 	mesh.receiveShadow = true;
 	mesh.castShadow = quality === "high";
 
 	const patchGrids = basins.basins.map((bs) => patchGrid(bs, basins, world, quality === "high" ? 84 : 46, 1));
 	const built = buildPatches(THREE, P, world, basins, patchGrids);
-	const patchMat = material(THREE, uniforms);
+	const patchMat = material(THREE, uniforms, photo);
 	const patches = new THREE.Mesh(built.geom, patchMat);
 	patchMat.polygonOffset = true;
 	patchMat.polygonOffsetFactor = -2;
@@ -499,7 +549,7 @@ export function createTerrain(THREE, data, world, basins, quality) {
 		idx.needsUpdate = true;
 		fineOn = i;
 	};
-	function update(camera, dt = 0.004) {
+	function update(camera, dt = 0.006) {
 		if (!fineGrids) return;
 		let best = -1;
 		let bd = Infinity;
@@ -558,6 +608,7 @@ export function createTerrain(THREE, data, world, basins, quality) {
 		group,
 		patchHeight,
 		update,
+		photo,
 		detail,
 		uniforms,
 		// The main mesh's geometry and per-vertex metres/lon/lat, for overlays draped on it (snow).
@@ -619,8 +670,8 @@ function patchGrid(bs, basins, world, res, detail) {
 	const scale = Math.max(0.55, Math.min(1, bs.Lu / 14));
 	const hw = bs.dam.halfWidth;
 	const near = detail === 2;
-	const us = gridLines(...bs.extent.u, bs.u0 - (near ? 6 : 5), bs.u0 + hw * bs.dam.bulge + (near ? 1.2 : 0.6), near ? 0.12 : 0.3, near ? 0.8 : 1.2, near ? 9 : 5, near ? 0 : Math.round(res * scale));
-	const vs = gridLines(...bs.extent.v, -hw - 1.6, hw + 1.6, near ? 0.1 : 0.3, near ? 0.6 : 1, near ? 7 : 4, near ? 0 : Math.round(res * scale * 0.85));
+	const us = gridLines(...bs.extent.u, bs.u0 - (near ? 6 : 5), bs.u0 + hw * bs.dam.bulge + (near ? 1.2 : 0.6), near ? 0.12 : 0.3, near ? 0.45 : 1.2, near ? 12 : 5, near ? 0 : Math.round(res * scale));
+	const vs = gridLines(...bs.extent.v, -hw - 1.6, hw + 1.6, near ? 0.1 : 0.3, near ? 0.4 : 1, near ? 8 : 4, near ? 0 : Math.round(res * scale * 0.85));
 	const nu = us.length - 1;
 	const nv = vs.length - 1;
 	const ys = new Float32Array((nu + 1) * (nv + 1)).fill(NaN);
@@ -672,6 +723,7 @@ function buildPatches(THREE, P, world, basins, grids) {
 	const ranges = [];
 	const a = new THREE.Color();
 	const b = new THREE.Color();
+	const bank = new THREE.Color();
 	const inGorge = (o, u, v) => u > o.u0 - 8 && u < o.u0 + 2 && Math.abs(v) < o.dam.halfWidth + 3;
 	let base = 0;
 	for (const g of grids) {
@@ -724,22 +776,24 @@ function buildPatches(THREE, P, world, basins, grids) {
 				if (s && zone !== "outside") {
 					const h = y(i, j);
 					const own = basins.byId.get(s.basinId) ?? bs;
-					if (zone === "bowl") {
-						// Bathtub ring: clay banks with faint level lines; darker silt lower down.
-						const depth = (own.P - h) / own.D;
-						const band = Math.abs(Math.sin(h * 9.0)) > 0.86 ? 1 : 0;
-						a.copy(P.mineral).lerp(P.mineralBand, band * 0.6).lerp(P.mineralWet, smoothstep(0.45, 1, depth) * 0.7);
-						b.copy(a);
-					} else {
+					if (zone !== "bowl") {
 						// Open-country lakes ease into their surroundings: little bare cliff at the shore.
 						const cliff = smoothstep(0.85, 0.55, slopeY) * s.w * (1 - 0.7 * (own.gentle ?? 0));
 						a.lerp(P.cliff, cliff);
 						b.lerp(P.cliff, cliff);
 					}
+					if (s.bare > 0) {
+						// Bathtub ring: clay banks with faint level lines; darker silt lower down.
+						const depth = (own.P - h) / own.D;
+						const band = Math.abs(Math.sin(h * 9.0)) > 0.86 ? 1 : 0;
+						bank.copy(P.mineral).lerp(P.mineralBand, band * 0.6).lerp(P.mineralWet, smoothstep(0.45, 1, depth) * 0.7);
+						a.lerp(bank, s.bare);
+						b.lerp(bank, s.bare);
+					}
 				}
 				colors.push(a.r, a.g, a.b);
 				colorsDry.push(b.r, b.g, b.b);
-				bare.push(s && zone === "bowl" ? 1 : 0);
+				bare.push(s?.bare ?? 0);
 				lake.push(s && zone !== "outside" ? order.get(basins.byId.get(s.basinId) ?? bs) : order.get(bs));
 			}
 		}

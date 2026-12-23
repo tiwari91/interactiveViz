@@ -273,7 +273,7 @@ function makeBasin(r, maxCap, world) {
 	if (spec.spill === "chute") {
 		const side = spec.side;
 		const width = Math.max(0.16, Math.min(0.3, damHalf * 0.07));
-		const sv = damHalf + width + 0.45;
+		const sv = damHalf + width + 0.85;
 		const foot = isWall ? 2.6 : Math.min(CANYON_L * 0.6, run + 0.7);
 		const sill = P - 0.42;
 		const pts = [];
@@ -285,7 +285,7 @@ function makeBasin(r, maxCap, world) {
 			const t = k / N;
 			const d = 0.05 + (foot - 0.05) * t;
 			// Straight down the hillside, swinging in to the river near its foot.
-			const v = side * sv + (vMid(foot) + side * (FLOOR + width + 0.12) - side * sv) * (0.35 * t + 0.65 * t * t);
+			const v = side * sv + (vMid(foot) + side * (FLOOR + width + 0.1) - side * sv) * (0.35 * t + 0.65 * t * t);
 			// A flat crest, a long even slope, then the steeper drop to the bucket.
 			const fall = 0.32 * t + 0.68 * smooth((t - 0.08) / 0.92);
 			pts.push([ u0 - d, v, sill + (yEnd - sill) * fall ]);
@@ -377,14 +377,18 @@ function makeBasin(r, maxCap, world) {
 			zone = keep > 0.4 && canyon < land + 0.05 ? "canyon" : "outside";
 		}
 		if (Math.abs(u - u0) < 2 && Math.abs(v) > damHalf * 0.92 && Math.abs(v) < damHalf + 1.5 && zone === "outside") zone = "abutment";
+		let chuteBare = 0;
 		if (spill && u > u0 - CANYON_L && u < u0 + 4) {
 			// The chute's bench: level across its width, steep rock cuts above and fill below.
 			const [ dist, y ] = chuteAt(u, v);
 			const e = Math.max(0, dist - spill.width * 1.35);
-			const bench = Math.min(Math.max(h, y - 0.12 - e * 2.6), y - 0.12 + e * 3.2);
+			const bench = Math.min(Math.max(h, y - 0.3 - e * 3.4), y - 0.3 + e * 4.2);
 			if (Math.abs(bench - h) > 0.02 && (u < ud || s > 0.97 || bench < h)) {
 				h = u >= ud && s < 1 ? Math.min(h, bench) : bench;
-				if (u >= ud && h < P) zone = "bowl";
+				if (u >= ud && h < P) {
+					zone = "bowl";
+					chuteBare = 1;
+				}
 				else if (e < 0.25) zone = "shore";
 				else if (zone === "outside") zone = "abutment";
 			}
@@ -399,7 +403,7 @@ function makeBasin(r, maxCap, world) {
 		}
 		// Under the dam itself and on the chute nothing grows: the same zone as a lake's bare edge.
 		if (u < ud && u > u0 - run && Math.abs(v) < damHalf && zone !== "bowl") zone = "shore";
-		return { h, zone };
+		return { h, zone, bare: Math.max(chuteBare, u >= ud ? 1 - smooth((s - 0.97) / 0.1) : 0) };
 	}
 	// How much of a point is this lake's own (0..1): its water, shore, and the canyon below its dam.
 	function claim(u, v) {
@@ -419,7 +423,7 @@ function makeBasin(r, maxCap, world) {
 		const w = weightAt(u, v);
 		if (w <= 0) return null;
 		const c = carve(u, v, orig);
-		return { h: orig + (c.h - orig) * w, w, zone: c.zone, u, v };
+		return { h: orig + (c.h - orig) * w, w, zone: c.zone, bare: c.bare, u, v };
 	}
 
 	const basin = {

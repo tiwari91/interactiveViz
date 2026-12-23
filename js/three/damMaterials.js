@@ -83,14 +83,14 @@ const FRAG_COLOR = `#include <color_fragment>
 		// Concrete placed in 5 ft lifts and 50 ft blocks: each block a slightly different grey.
 		vec2 block = vec2(0.13, 0.075);
 		vec2 id = floor(vec2(along, down) / block);
-		float tone = 0.9 + 0.12 * dh(id + 3.0) + 0.07 * dh(vec2(id.x, 7.0));
+		float tone = 0.88 + 0.1 * dh(id + 3.0) + 0.14 * dh(vec2(id.x, 7.0));
 		float lift = ruled(down, 0.0375, 0.05);
 		float joint = ruled(along, block.x, 0.022);
 		float blotch = dn(vec2(along * 2.1, down * 3.0)) * 0.6 + dn(vec2(along * 7.0, down * 6.0)) * 0.4;
 		// Water marks: dark seep streaks that start at a joint or a lift and fan down the face.
 		float s1 = dn(vec2(along * 19.0, down * 1.3)) * dn(vec2(along * 5.0 + 9.0, down * 0.6));
 		float s2 = dn(vec2(along * 47.0, down * 2.2 + 5.0));
-		float streak = smoothstep(0.3, 0.62, s1) * (0.55 + 0.45 * s2) * smoothstep(0.0, 0.25, down);
+		float streak = smoothstep(0.2, 0.55, s1) * (0.45 + 0.55 * s2) * smoothstep(0.0, 0.25, down);
 		// Pale lime leached out below some lifts.
 		float lime = smoothstep(0.72, 0.95, dn(vec2(along * 31.0 + 4.0, down * 1.7))) * smoothstep(0.55, 0.8, dn(vec2(along * 2.3, down * 4.0 + 8.0)));
 		float edge = smoothstep(0.035, 0.0, down) * 0.10;
@@ -101,8 +101,10 @@ const FRAG_COLOR = `#include <color_fragment>
 		c *= mix(vec3(1.0), clamp(photo / max(dot(photo, vec3(0.333)), 0.2), 0.8, 1.2), 0.7);
 		gDamBump += dot(photo, vec3(0.333)) * 0.008;
 		#endif
-		k *= 1.0 - 0.2 * lift - 0.3 * joint;
-		k = mix(k, k * 0.52, streak * 0.85 * (1.0 - lake));
+		k *= 1.0 - 0.16 * lift - 0.2 * joint;
+		k = mix(k, k * 0.45, streak * 0.9 * (1.0 - lake));
+		// Broad weathering: the upper face washed pale, the lower face darkened by years of seepage.
+		k *= mix(1.0, 0.74, smoothstep(0.25, 0.8, dn(vec2(along * 1.3 + 3.0, down * 0.9)) * 0.7 + 0.35 * min(down, 1.2)) * (1.0 - lake));
 		c *= k;
 		c = mix(c, vec3(0.62, 0.6, 0.55), lime * 0.35 * (1.0 - lake));
 		c *= 1.0 + edge;
@@ -119,7 +121,8 @@ const FRAG_COLOR = `#include <color_fragment>
 		float s = vMat > 6.5 ? 1.5 : 2.1;
 		vec3 p1 = texture2D(u_rockfill, rp * s).rgb;
 		vec3 p2 = texture2D(u_rockfill, rp.yx * s * 0.37 + 0.31).rgb;
-		vec3 photo = mix(p1, p2, 0.38) * 1.18;
+		vec3 photo = mix(p1, p2, 0.38);
+		photo = mix(vec3(dot(photo, vec3(0.333))), photo, 0.45) * 1.12;
 		c = mix(c * (0.75 + 0.5 * patches), photo * (0.72 + 0.5 * patches) * (c / max(dot(c, vec3(0.333)), 0.05)), uTex);
 		gPhotoN = (mix(texture2D(u_rockfillN, rp * s).xyz, texture2D(u_rockfillN, rp.yx * s * 0.37 + 0.31).xyz, 0.4) * 2.0 - 1.0) * uTex;
 		gDamBump += dot(photo, vec3(0.333)) * 0.03;
@@ -148,9 +151,11 @@ const FRAG_COLOR = `#include <color_fragment>
 		gPhotoN = (texture2D(u_rockfillN, ep * 2.6).xyz * 2.0 - 1.0) * uTex * 0.7;
 		#endif
 		float rill = smoothstep(0.66, 0.9, dn(vec2(along * 26.0, down * 1.4)));
-		float cover = smoothstep(0.38, 0.62, big + 0.1 * smoothstep(0.2, 1.0, down) - 0.12 * rill);
-		c = mix(soil * (1.0 - 0.22 * rill), turf, cover * 0.8);
-		float groin = 1.0 - smoothstep(0.035, 0.07, above);
+		// Placed in level lifts: the shell shows faint bands across the whole face.
+		soil *= 0.88 + 0.2 * dn(vec2(along * 0.6, down * 24.0));
+		float cover = smoothstep(0.4, 0.68, big + 0.1 * smoothstep(0.2, 1.0, down) - 0.12 * rill);
+		c = mix(soil * (1.0 - 0.22 * rill), turf, cover * 0.72);
+		float groin = (1.0 - smoothstep(0.02, 0.07, above)) * 0.7;
 		c = mix(c, vec3(0.34, 0.32, 0.29) * (0.6 + 0.7 * dn(ep * 60.0)), groin * 0.85);
 		gDamBump += grain * 0.006 - rill * 0.01;
 	} else if (vMat < 3.5) {

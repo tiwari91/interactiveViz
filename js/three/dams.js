@@ -54,15 +54,15 @@ function builder(THREE, index) {
 function colours(THREE) {
 	const c = (hex) => new THREE.Color(hex);
 	return {
-		concrete: c(0xb9b2a4), pale: c(0xc8c2b5), old: c(0x9d978a), chute: c(0xbdb7aa),
-		road: c(0x4c4c4a), gravel: c(0x9c8f7a), riprap: c(0x8f877a), rock: c(0x9b9080), soil: c(0x9a8462),
+		concrete: c(0xb4b0a6), pale: c(0xc4c0b6), old: c(0x98948a), chute: c(0xb8b4aa),
+		road: c(0x4c4c4a), gravel: c(0x9c8f7a), riprap: c(0x8f877a), rock: c(0x948d82), soil: c(0x8d7d63),
 		steel: c(0x59636b), gate: c(0x4d4a45), dark: c(0x15181b), rail: c(0xb8bcbd), pipe: c(0x8b9090),
 		house: c(0xc3bbaa), roof: c(0x77756f), window: c(0x2b3a45), white: c(0xe6e6e2), orange: c(0xc9672c),
 		car1: c(0x9a2f2a), car2: c(0xd8d8d4), car3: c(0x33475c),
 	};
 }
 
-export function createDams(THREE, data, basins, world = null, quality = "high") {
+export function createDams(THREE, data, basins, world = null, quality = "high", photo = photoTextures(THREE, quality)) {
 	const high = quality === "high";
 	const surface = world ? groundSurface(basins, world) : null;
 	const index = { i: 0 };
@@ -80,7 +80,6 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 	});
 
 	const night = { value: 0 };
-	const photo = photoTextures(THREE, quality);
 	const { mat, uniforms } = damMaterial(THREE, photo, { quality, night });
 	const mesh = new THREE.Mesh(B.geometry(), mat);
 	mesh.castShadow = true;
@@ -88,7 +87,7 @@ export function createDams(THREE, data, basins, world = null, quality = "high") 
 
 	const foam = createFoam(THREE, spots, night);
 	return {
-		mesh, foam, info, photo,
+		mesh, foam, info,
 		// This month's water level of every lake (terrain.js keeps the texture) and how golden the grass is.
 		useLevels(tex) {
 			uniforms.uLevels.value = tex;
@@ -268,7 +267,7 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 	const stations = [];
 	{
 		const n = high ? 54 : 24;
-		const end = hw + 0.3;
+		const end = hw + 0.16;
 		for (let i = 0; i <= n; i++) stations.push(-end + 2 * end * i / n);
 		if (overflow) {
 			// Two stations either side of each edge of the overflow, so the step between them is sharp.
@@ -321,7 +320,7 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 	const ph = 0.24 * m;
 	const edges = concrete ? [ [ 0, 1 ], [ tc, -1 ] ] : [ [ -tc / 2, 1 ], [ tc / 2, -1 ] ];
 	const ns = high ? 40 : 16;
-	const strip = (off0, off1, y0, y1, color, mt, from = -hw - 0.1, to = hw + 0.1, n = ns) => {
+	const strip = (off0, off1, y0, y1, color, mt, from = -hw - 0.02, to = hw + 0.02, n = ns) => {
 		// A bar with a rectangular section following the crest's line.
 		for (let i = 0; i < n; i++) {
 			const [ s0, s1 ] = [ lerp(from, to, i / n), lerp(from, to, (i + 1) / n) ];
@@ -673,6 +672,39 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 			const c = [ C.car1, C.car2, C.car3, C.white ][k];
 			dbox(axisU(s) - off, s, crest + 0.003 * UP, tangent(s), 0.032, 0.014, 0.008, c, c, MAT.STEEL);
 			dbox(axisU(s) - off, s, crest + 0.011 * UP, tangent(s), 0.018, 0.012, 0.006, C.window, c, MAT.STEEL);
+		}
+		// A haul road down the embankment, leg by leg between the benches, cut a little into the slope.
+		if (!concrete) {
+			const faceAt = (f) => {
+				const y = crest - f * q * UP;
+				for (let k = crestRow + 2; k < mids.length; k++) {
+					if (mids[k].y <= y) {
+						const t = (mids[k - 1].y - y) / Math.max(1e-6, mids[k - 1].y - mids[k].y);
+						return lerp(mids[k - 1].off, mids[k].off, t);
+					}
+				}
+				return mids[mids.length - 1].off;
+			};
+			// How far out the face still shows at a depth: the valley narrows going down.
+			const half = (f) => bs.floorHalf + (hw - bs.floorHalf) * (1 - f) * 0.86;
+			const stops = [ [ 0, 0.96 ], [ 0.36, -0.9 ], [ 0.7, 0.86 ], [ 0.97, -0.7 ] ].map(([ f, k ]) => [ f, k * pad.side * half(f) ]);
+			const w = 0.03;
+			let prev = null;
+			for (let k = 1; k < stops.length; k++) {
+				const n = 26;
+				for (let i = k > 1 ? 1 : 0; i <= n; i++) {
+					const t = i / n;
+					const f = lerp(stops[k - 1][0], stops[k][0], t);
+					const s = lerp(stops[k - 1][1], stops[k][1], t);
+					const edge = (df, up) => dat(axisU(s) - faceAt(Math.max(0, f + df / q)) - 0.004, s, crest - (Math.max(0, f + df / q) * q - up) * UP);
+					const row = [ edge(-w * 0.85, 0.01), edge(-w * 0.35, 0.008), edge(w * 0.5, 0.022), edge(w * 0.95, 0.002) ];
+					const a = Math.abs(s - stops[0][1]);
+					if (prev) {
+						for (let j = 0; j < 3; j++) D.quad(prev.row[j], row[j], row[j + 1], prev.row[j + 1], j === 0 ? C.old : C.gravel, MAT.ROAD, [ prev.a, j * w, FAR, 0 ], [ a, j * w, FAR, 0 ], [ a, j * w + w, FAR, 0 ], [ prev.a, j * w + w, FAR, 0 ]);
+					}
+					prev = { row, a };
+				}
+			}
 		}
 		// Walkway rail on top of the parapets and gate hoists on the deck.
 		if (concrete) {

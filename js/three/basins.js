@@ -13,8 +13,9 @@ const CANYON_END = {
 	INV: [ 10.5, 3 ], TRM: [ 9, 0 ], ISB: [ 12, -3 ], BLB: [ 12, -4 ], SLS: [ 12, 2 ], COY: [ 12, 3 ],
 };
 // The lowest a canyon's floor may lie, where it opens onto another lake: Courtright's river runs into
-// Wishon, so its dam stands above that lake's full level (and its own lake higher still).
-const CANYON_FLOOR = { CTG: 14.95 };
+// Wishon and Clear Lake's into the one below Indian Valley, so those dams
+// stand above it (and their own lakes higher still).
+const CANYON_FLOOR = { CTG: 14.95, CLA: 3.75 };
 const DAM_U = 0.82; // dam sits this many half-lengths downstream of the lake centre
 // The vertical scale of the close view (view3d.js) the dams are proportioned for: at that scale a
 // dam's drawn length over its height matches the real one's.

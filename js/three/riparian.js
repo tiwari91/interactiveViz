@@ -274,7 +274,7 @@ function rockShader(mat, photo, scale, wet) {
 			vec3 rockQ = vRockP * ${scale.toFixed(1)};
 			vec3 rockC = texture2D(u_cliff, rockQ.zy).rgb * rockW.x + texture2D(u_cliff, rockQ.xz).rgb * rockW.y + texture2D(u_cliff, rockQ.xy).rgb * rockW.z;
 			float rockL = dot(rockC, vec3(0.35, 0.5, 0.15));
-			diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(rockL), rockC, 0.45) * 3.6, uTex);
+			diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(rockL) * vec3(1.02, 1.0, 0.96), rockC, 0.22) * 3.4, uTex);
 			${wet ? "float rockWet = 1.0 - smoothstep(0.1, 0.24, vRockUp + (rockL - 0.25) * 0.5);\ndiffuseColor.rgb *= mix(1.0, 0.34, rockWet) * (1.0 + 0.25 * smoothstep(0.24, 0.6, vRockUp));" : ""}`)
 			.replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${wet ? "roughnessFactor = mix(roughnessFactor, 0.3, rockWet);" : ""}`);
 	};
@@ -651,7 +651,7 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 			e.set(0, t * 40, 0);
 			m4.compose(v.set(x, heightAt(x, z, router.surface(x, z)) + 0.02, z), q.setFromEuler(e), s.set(sc * 1.3, sc, sc * 1.3));
 			// Sedge green by the water, some of it straw.
-			add("grass", t > 0.62 ? c.setRGB(0.3, 0.25, 0.1) : c.setRGB(0.1 + 0.08 * t, 0.16 + 0.05 * t, 0.045));
+			add("grass", t > 0.62 ? c.setRGB(0.2, 0.18, 0.1) : c.setRGB(0.1 + 0.08 * t, 0.16 + 0.05 * t, 0.045));
 		}
 		cell.group = new THREE.Group();
 		cell.meshes = Object.entries(put).map(([ kind, { m, c: col } ]) => {

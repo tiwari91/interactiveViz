@@ -502,7 +502,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			climb = Math.max(climb, g - low);
 			low = Math.min(low, g);
 		}
-		if (off < own.floorHalf * 0.7 && climb < 0.3 && run >= Math.min(8, own.canyon * 0.7)) return pts;
+		if (off < own.floorHalf * 1.1 && climb < 0.3 && run >= Math.min(8, own.canyon * 0.7)) return pts;
 		const lead = [];
 		const v0 = own.toLocal(...toe)[1] - own.midAt(from);
 		for (let d = from; d <= to; d += router.STEP) {
@@ -691,7 +691,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		let seq = router.drape(pts);
 		// The river itself leaves from the foot of the face as it shows, running straight (never
 		// below where it starts) to where the search began.
-		if (Math.hypot(toe[0] - foot[0], toe[1] - foot[1]) > 0.05 && seq.length) {
+		if (Math.hypot(toe[0] - foot[0], toe[1] - foot[1]) > 0.005 && seq.length) {
 			const steps = Math.ceil(Math.hypot(toe[0] - foot[0], toe[1] - foot[1]) / 0.3);
 			for (let k = steps - 1; k >= 0; k--) {
 				const x = foot[0] + (toe[0] - foot[0]) * k / steps;
@@ -747,7 +747,12 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			if (oi === di || joins[oi] === list[di].r.id || list[oi].toLocal(ex, ez)[0] > list[oi].dam.u) return;
 			for (const p of other) {
 				const d = Math.hypot(p[0] - ex, p[2] - ez);
-				if (d < 3.5 && (!near || d < near.d) && (p[0] - ex) * (ex - px) + (p[2] - ez) * (ez - pz) > 0) near = { p, d, oi };
+				if (d > 6 || (p[0] - ex) * (ex - px) + (p[2] - ez) * (ez - pz) <= 0) continue;
+				// (round a rise in the ground rather than over it)
+				let rise = 0;
+				for (let t = 0.1; t < 1; t += 0.1) rise = Math.max(rise, ground(ex + (p[0] - ex) * t, ez + (p[2] - ez) * t) - ey);
+				const cost = d + 12 * Math.max(0, rise - 0.1);
+				if (cost < 7 && (!near || cost < near.cost)) near = { p, d, oi, cost };
 			}
 		});
 		if (!near) return;
@@ -767,12 +772,16 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	// A lake fed by the river of the dam just above it (Camanche by Pardee) has that river for its
 	// inflow: a second one would have to come round the end of that dam.
 	inSeqs.forEach((seq, i) => {
-		const above = list.some((o, oi) => {
+		const above = list.findIndex((o, oi) => {
 			if (oi === i || !outSeq[oi]?.length || !seq.some((p) => o.holds(...o.toLocal(p[0], p[2])) > 0.5 && Math.hypot(p[0] - o.cx, p[2] - o.cz) < o.reach)) return false;
 			const end = outSeq[oi][outSeq[oi].length - 1];
 			return list[i].sOf(...list[i].toLocal(end[0], end[2])) < 1.6;
 		});
-		if (above) seq.length = 0;
+		if (above < 0) return;
+		// (it carries on down the bare bed to the water, however low that is)
+		const from = outSeq[above].slice(-4).map((p) => [ p[0], p[2] ]);
+		seq.length = 0;
+		seq.push(...smoothCourse(router.drape(intoBed(from, list[i])), ground, { radius: SMOOTH, climb: CLIMB * 0.97 }));
 	});
 	// Near a point of another line? (its bounding box first, so far-off lines cost nothing)
 	const boxOf = (sq) => sq.reduce((o, p) => [ Math.min(o[0], p[0]), Math.min(o[1], p[2]), Math.max(o[2], p[0]), Math.max(o[3], p[2]) ], [ Infinity, Infinity, -Infinity, -Infinity ]);
@@ -814,7 +823,10 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		if (!cut || outSeq.some((o, oi) => joins[oi] === list[di].r.id && seq.findIndex((p) => Math.hypot(p[0] - o[o.length - 1][0], p[2] - o[o.length - 1][2]) < 1.2) >= cut[0])) return;
 		seq.length = cut[0];
 		const last = seq[seq.length - 1];
-		seq.push([ cut[1][0], Math.min(last[1], cut[1][1]), cut[1][2] ]);
+		// (its last step onto the other's middle only where that is not a sharp turn)
+		const prev = seq[Math.max(0, seq.length - 5)];
+		const [ ax, az, bx, bz ] = [ last[0] - prev[0], last[2] - prev[2], cut[1][0] - last[0], cut[1][2] - last[2] ];
+		if (ax * bx + az * bz > 0.6 * Math.hypot(ax, az) * Math.hypot(bx, bz)) seq.push([ cut[1][0], Math.min(last[1], cut[1][1]), cut[1][2] ]);
 	});
 
 	list.forEach((b, di) => {

@@ -14,6 +14,7 @@
 import { fbm, hash2 } from "./world.js";
 import { vegetation } from "./terrain.js";
 import { regionOf } from "./regions.js";
+import { foliageTexture, grassTuft, leafyTree, needleTree } from "./foliage.js";
 
 // Trees shrink to nothing between these distances (nearer on Low quality).
 const FADE = { high: [ 70, 125 ], low: [ 42, 80 ] };
@@ -185,7 +186,25 @@ const SHRUBS = {
 // Instances shrink to nothing between `near` and `far` from the camera.
 // Trees keep their shape when the land's vertical scale changes with zoom (view3d).
 const unsquash = { value: 1 };
-function fadeByDistance(mat, near, far) {
+// Leaf cards: lit as one round crown from both sides (three.js would turn the back faces' normals into
+// the tree, which paints them black), and their cut-out kept as full from far off as it is close up.
+function leafyShader(mat) {
+	const before = mat.onBeforeCompile;
+	const key = mat.customProgramCacheKey?.() ?? "";
+	mat.onBeforeCompile = (shader, renderer) => {
+		before?.call(mat, shader, renderer);
+		shader.fragmentShader = shader.fragmentShader
+			.replace("#include <normal_fragment_begin>", "vec3 normal = normalize(vNormal);\nvec3 geometryNormal = normal;")
+			.replace("#include <alphatest_fragment>", `vec2 leafD = fwidth(vUv) * 512.0;
+			diffuseColor.a *= 1.0 + 0.3 * max(0.0, log2(max(leafD.x, leafD.y)));
+			#include <alphatest_fragment>`);
+	};
+	mat.customProgramCacheKey = () => `${key}leafy`;
+}
+
+// (Trees also ease toward true size at street level and grow with distance; boulders, which stand in
+// drawn water, do not.)
+function fadeByDistance(mat, near, far, ease = true) {
 	mat.onBeforeCompile = (sh) => {
 		sh.uniforms.uUnsquash = unsquash;
 		sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform float uUnsquash;").replace("#include <begin_vertex>", `#include <begin_vertex>
@@ -193,7 +212,7 @@ function fadeByDistance(mat, near, far) {
 	{
 		vec3 base = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 		float d = distance(base, cameraPosition);
-		float size = mix(0.3, 1.0, smoothstep(1.0, 9.0, d)) * (1.0 + 1.7 * smoothstep(24.0, 150.0, d));
+		float size = ${ease ? "mix(0.3, 1.0, smoothstep(1.0, 9.0, d)) * (1.0 + 1.7 * smoothstep(24.0, 150.0, d))" : "1.0"};
 		transformed *= size * (1.0 - smoothstep(${near.toFixed(1)}, ${far.toFixed(1)}, d));
 	}`);
 	};
@@ -229,11 +248,32 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 
 	const treeMat = fadeByDistance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), FADE_NEAR, FADE_FAR);
 	const rockMat = fadeByDistance(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), FADE_NEAR, FADE_FAR);
-	const broadGeom = broadleaf(THREE, 0);
+	// Close up on High quality the crowns are made of leaf cards; Low keeps the plain solid ones.
+	const leafMat = high ? fadeByDistance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, map: foliageTexture(THREE), alphaTest: 0.38, side: THREE.DoubleSide }), FADE_NEAR, FADE_FAR) : treeMat;
+	if (high) leafyShader(leafMat);
+	const linear = (hex) => new THREE.Color(hex).toArray();
+	const bark = [ 0.075, 0.055, 0.038 ];
+	const broadGeom = !high ? broadleaf(THREE, 0) : leafyTree(THREE, {
+		lobes: [ [ 0, 0.68, 0, 0.36 ], [ 0.24, 0.56, 0.1, 0.27 ], [ -0.2, 0.6, -0.14, 0.29 ], [ 0.05, 0.92, -0.06, 0.25 ], [ -0.1, 0.52, 0.22, 0.24 ], [ 0.17, 0.76, -0.2, 0.23 ], [ -0.22, 0.82, 0.12, 0.22 ] ],
+		trunk: [ [ 0.05, 0.03, 0.6, bark ] ], crown: linear(0x4d6a34), seed: 1,
+	});
+	const boulderMat = fadeByDistance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, flatShading: true }), 40, 60, false);
 	const broadPlain = plainCrown(THREE, 0x4d6a34, 0.64, 0.42, 0.42);
 	const rock = jitter(new THREE.DodecahedronGeometry(0.28, 0), 0.36, 71);
 	rock.scale(1.18, 0.68, 0.96);
 	rock.computeVertexNormals();
+	// River boulders: worn rounder, bleached on top, dark where the water keeps them wet.
+	const boulder = jitter(new THREE.IcosahedronGeometry(1, 1), 0.34, 23);
+	boulder.scale(1.15, 0.8, 0.95);
+	{
+		const p = boulder.attributes.position;
+		const cols = new Float32Array(p.count * 3);
+		for (let i = 0; i < p.count; i++) {
+			const v = 0.3 + 0.7 * smoothstep(0.0, 0.35, p.getY(i));
+			cols.set([ v, v, v * 0.97 ], i * 3);
+		}
+		boulder.setAttribute("color", new THREE.BufferAttribute(cols, 3));
+	}
 	// Soft contact shadow under every tree on Low quality, which has no shadow map.
 	const blobTex = (() => {
 		const c = document.createElement("canvas");
@@ -251,11 +291,25 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 	const blobMat = fadeByDistance(new THREE.MeshBasicMaterial({ map: blobTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), FADE_NEAR, FADE_FAR);
 	// Low shrubs: the broadleaf clump, squashed and small.
 	const kinds = {
-		conifer: { geom: conifer(THREE), plain: plainConifer(THREE), mat: treeMat },
-		broad: { geom: broadGeom, plain: broadPlain, mat: treeMat },
-		oak: { geom: oak(THREE), plain: plainCrown(THREE, 0xa0a0a0, 0.5, 0.5, 0.34), mat: treeMat },
-		willow: { geom: willow(THREE), plain: plainCrown(THREE, 0xa0a0a0, 0.38, 0.27, 0.36), mat: treeMat },
+		conifer: { geom: high ? needleTree(THREE, { crown: linear(0x2f4a33) }) : conifer(THREE), plain: plainConifer(THREE), mat: leafMat, plainMat: treeMat },
+		broad: { geom: broadGeom, plain: broadPlain, mat: leafMat, plainMat: treeMat },
+		oak: {
+			geom: !high ? oak(THREE) : leafyTree(THREE, {
+				lobes: [ [ 0, 0.56, 0, 0.32 ], [ 0.32, 0.5, 0.08, 0.26 ], [ -0.3, 0.5, -0.06, 0.27 ], [ 0.06, 0.58, 0.32, 0.24 ], [ -0.08, 0.52, -0.32, 0.25 ], [ 0.24, 0.62, -0.24, 0.21 ], [ -0.24, 0.62, 0.22, 0.21 ] ],
+				squash: 0.7, trunk: [ [ 0.07, 0.04, 0.5, bark ] ], crown: linear(0xa0a0a0), seed: 2,
+			}),
+			plain: plainCrown(THREE, 0xa0a0a0, 0.5, 0.5, 0.34), mat: leafMat, plainMat: treeMat,
+		},
+		willow: {
+			geom: !high ? willow(THREE) : leafyTree(THREE, {
+				lobes: [ [ 0, 0.4, 0, 0.21 ], [ 0.16, 0.3, 0.07, 0.19 ], [ -0.15, 0.33, -0.05, 0.2 ], [ 0.03, 0.55, 0.02, 0.15 ], [ -0.05, 0.25, 0.16, 0.17 ], [ 0.09, 0.27, -0.16, 0.17 ] ],
+				squash: 1.25, trunk: [ [ 0.02, 0.012, 0.4, bark, [ 0.25, 0.05 ] ], [ 0.02, 0.012, 0.4, bark, [ -0.25, 0.15 ] ] ], crown: linear(0xa0a0a0), seed: 3, cards: 2,
+			}),
+			plain: plainCrown(THREE, 0xa0a0a0, 0.38, 0.27, 0.36), mat: leafMat, plainMat: treeMat,
+		},
+		grass: { geom: grassTuft(THREE), mat: leafMat, closeOnly: true },
 		rock: { geom: rock, mat: rockMat },
+		boulder: { geom: boulder, mat: boulderMat, closeOnly: 60 },
 		blob: { geom: blobGeom, mat: blobMat },
 	};
 	// Each mesh's own crown colour, which an instance colour scales to the species' colour.
@@ -365,7 +419,7 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 		const i = Math.floor(x / CELL);
 		const j = Math.floor(z / CELL);
 		const key = `${i},${j}`;
-		if (!cells.has(key)) cells.set(key, { i, j, groves: [], rocks: [], meshes: null, group: null, x: (i + 0.5) * CELL, z: (j + 0.5) * CELL });
+		if (!cells.has(key)) cells.set(key, { i, j, groves: [], rocks: [], boulders: [], tufts: [], meshes: null, group: null, x: (i + 0.5) * CELL, z: (j + 0.5) * CELL });
 		return cells.get(key);
 	};
 	const placed = [];
@@ -382,18 +436,18 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 	};
 
 	// River banks, nearest the dams first, so every river gets its trees before the budget runs out.
-	for (const p of outflow.bankPoints(high ? 0.8 : 1.2).sort((a, b) => a.along - b.along)) {
+	for (const p of outflow.bankPoints(high ? 0.5 : 1.2).sort((a, b) => a.along - b.along)) {
 		for (const side of [ -1, 1 ]) {
 			// Gaps: stretches of each bank (different on the two sides) carry no trees at all,
 			// others are thick; the count per step varies so nothing lines up in rows.
 			const cover = fbm(p.x * 0.14 + side * 13.7, p.z * 0.14 - side * 5.3, 3);
 			// Squared distribution: most trees stand right at the water's edge.
 			const t = rnd();
-			const off = p.half * (0.66 + t * t * 0.7) + 0.05 + t * 0.4;
+			const off = p.half * (0.66 + t * t * 0.55) + 0.05 + t * 0.3;
 			const along = (rnd() - 0.5) * 0.8;
 			const x = p.x + p.sx * off * side + p.sz * along;
 			const z = p.z + p.sz * off * side - p.sx * along;
-			if (cover < 0.32 || openGround(x, z) === null) continue;
+			if (cover < (high ? 0.27 : 0.32) || openGround(x, z) === null) continue;
 			const g = groundOf(x, z);
 			// The river waters its own banks, so they carry trees even across bare valley ground.
 			if (g.corridor) g.veg = Math.max(g.veg, 0.3);
@@ -402,15 +456,31 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 				continue;
 			}
 			g.region = regionAt(x, z);
-			const thick = smoothstep(0.3, 0.6, cover) * (0.35 + rnd() * 0.9);
+			const thick = smoothstep(high ? 0.22 : 0.3, high ? 0.5 : 0.6, cover) * (0.35 + rnd() * 0.9);
 			const southern = g.region === "socal";
-			grove("bank", x, z, Math.round((high ? 14 : 2.5) * thick * (southern ? 0.45 : 1)), 0.3 + 0.35 * rnd(), g, t < 0.6, Math.round((high ? 3 : 1) * rnd() * (southern ? 2 : 1)));
+			grove("bank", x, z, Math.round((high ? 10 : 2.5) * thick * (southern ? 0.45 : 1)), 0.3 + 0.35 * rnd(), g, t < 0.6, Math.round((high ? 3 : 1) * rnd() * (southern ? 2 : 1)));
 			if (rnd() < 0.3 && plan.rock < maxRocks) {
 				const o = p.half * (0.7 + rnd() * 0.15) * side;
 				const [ rx, rz ] = [ p.x + p.sx * o, p.z + p.sz * o ];
 				if (basins.surfaceAt(rx, rz)?.zone !== "bowl") {
 					cellAt(rx, rz).rocks.push([ rx, rz ]);
 					plan.rock++;
+				}
+			}
+		}
+	}
+	// Boulders in the rivers, and tufts of grass and sedge along their banks (High quality only).
+	for (const b of outflow.boulders) cellAt(b.x, b.z).boulders.push(b);
+	if (high) {
+		for (const p of outflow.bankPoints(0.3)) {
+			for (const side of [ -1, 1 ]) {
+				const lush = fbm(p.x * 0.5 + side * 9.1, p.z * 0.5, 2);
+				for (let k = 0; k < 3; k++) {
+					if (rnd() > (lush - 0.28) * 2.2) continue;
+					const o = p.half * (0.6 + 0.3 * rnd() * rnd()) * side;
+					const along = (rnd() - 0.5) * 0.35;
+					const [ x, z ] = [ p.x + p.sx * o + p.sz * along, p.z + p.sz * o - p.sx * along ];
+					cellAt(x, z).tufts.push([ x, z, rnd() ]);
 				}
 			}
 		}
@@ -510,6 +580,19 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 			add("rock", c.setHSL(0.08, 0.08, 0.16 + at() * 0.12));
 			counts.rock++;
 		}
+		for (const b of cell.boulders) {
+			e.set((b.tone - 0.5) * 0.5, b.turn, (0.5 - b.tone) * 0.4);
+			m4.compose(v.set(b.x, b.y, b.z), q.setFromEuler(e), s.setScalar(b.size));
+			add("boulder", c.setHSL(0.08 + 0.03 * b.tone, 0.09, 0.15 + 0.16 * b.tone));
+		}
+		for (const [ x, z, t ] of cell.tufts) {
+			if (openGround(x, z) === null) continue;
+			const sc = size * (0.28 + 0.42 * t * t);
+			e.set(0, t * 40, 0);
+			m4.compose(v.set(x, heightAt(x, z, router.surface(x, z)) + 0.02, z), q.setFromEuler(e), s.set(sc * 1.3, sc, sc * 1.3));
+			// Sedge green by the water, some of it straw.
+			add("grass", t > 0.62 ? c.setRGB(0.3, 0.25, 0.1) : c.setRGB(0.1 + 0.08 * t, 0.16 + 0.05 * t, 0.045));
+		}
 		cell.group = new THREE.Group();
 		cell.meshes = Object.entries(put).map(([ kind, { m, c: col } ]) => {
 			const { geom, mat } = kinds[kind];
@@ -533,7 +616,7 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 			}
 			own.boundingSphere = new THREE.Sphere(new THREE.Vector3(cell.x, (lo + hi) / 2, cell.z), Math.hypot(CELL * 0.75 + 1.5, (hi - lo) / 2 + 1));
 			if (plain) plain.boundingSphere = own.boundingSphere;
-			mesh.userData = { near: own, plain: plain ?? own };
+			mesh.userData = { near: own, plain: plain ?? own, mat, plainMat: kinds[kind].plainMat ?? mat, reach: kinds[kind].closeOnly ? (kinds[kind].closeOnly === true ? PLAIN : kinds[kind].closeOnly) : Infinity };
 			mesh.castShadow = high && kind !== "blob";
 			mesh.receiveShadow = kind !== "blob";
 			mesh.renderOrder = kind === "blob" ? 1 : 0;
@@ -542,7 +625,7 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 		});
 		if (cell.meshes.length) cell.group.add(...cell.meshes);
 		cell.group.visible = false;
-		cell.groves = cell.rocks = null;
+		cell.groves = cell.rocks = cell.boulders = cell.tufts = null;
 		group.add(cell.group);
 	}
 	const group = new THREE.Group();
@@ -580,8 +663,11 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 				cell.group.visible = near;
 				if (!near) continue;
 				for (const mesh of cell.meshes) {
-					mesh.geometry = d < PLAIN ? mesh.userData.near : mesh.userData.plain;
-					if (high && mesh.name !== "trees-blob") mesh.castShadow = d < SHADE;
+					const close = d < PLAIN;
+					mesh.geometry = close ? mesh.userData.near : mesh.userData.plain;
+					mesh.material = close ? mesh.userData.mat : mesh.userData.plainMat;
+					mesh.visible = d < mesh.userData.reach;
+					if (high && mesh.name !== "trees-blob") mesh.castShadow = d < SHADE && mesh.name !== "trees-grass";
 				}
 			}
 		},

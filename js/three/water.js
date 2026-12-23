@@ -42,6 +42,11 @@ const VERT = `
 		vec4 w = modelMatrix * p;
 		vWorld = w.xyz;
 		vYl = p.y; // height before the land's zoom-dependent vertical scale
+		#ifdef USE_INSTANCING
+			// A lake's sheet lies a touch high, so the edge of the water is drawn from its depth map
+			// (with coves and points) and not where a flat sheet cuts the ground's triangles.
+			w.y += 0.02;
+		#endif
 		gl_Position = projectionMatrix * viewMatrix * w;
 	}`;
 
@@ -64,9 +69,16 @@ const FRAG = `
 	uniform vec3 uMoonDir;
 	uniform sampler2D uBed;
 	uniform float uRows;
-	uniform float uBedScale;
+	uniform vec2 uBedCells;
 	uniform float uHigh;
 	uniform float uPixel; // world units across one pixel, one unit from the camera
+	uniform sampler2D uNoise;
+	uniform sampler2D uWaves;
+	uniform sampler2D uRefl;
+	uniform mat4 uReflMat;
+	uniform float uReflLake;
+	uniform float uReflOn;
+	uniform float uGold;
 	varying vec2 vArch;
 	uniform vec3 uSand;
 	uniform vec3 uFoamCol;
@@ -92,68 +104,105 @@ const FRAG = `
 		return vec3(dir * cos(ph) * freq * amp, sin(ph) * amp) * lod;
 	}
 
-	// A band of fine ripples: the slope of smooth noise, drifting with the wind. It fades out
-	// before a ripple gets smaller than a couple of pixels, so it never shimmers.
-	vec2 ripple(vec2 p, float freq, float px, vec2 drift) {
-		float keep = 1.0 - smoothstep(0.18, 0.5, px * freq);
-		if (keep <= 0.0) return vec2(0.0);
-		vec2 q = p * freq + drift * uTime;
-		const float e = 0.35;
-		float a = wnoise(q);
-		return vec2(wnoise(q + vec2(e, 0.0)) - a, wnoise(q + vec2(0.0, e)) - a) / e * keep;
+	// The bed map read through a smooth (cubic) filter, so its cells never show in the shoreline.
+	float bedBelow(vec2 uv) {
+		vec2 size = vec2(uBedCells.x, uBedCells.y * uRows);
+		vec2 p = vec2(uv.x, (vRow + clamp(uv.y, 0.5 / uBedCells.y, 1.0 - 0.5 / uBedCells.y)) / uRows) * size;
+		if (uHigh < 0.5) return texture2D(uBed, p / size).r;
+		vec2 i = floor(p - 0.5) + 0.5;
+		vec2 f = p - i;
+		vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0;
+		vec2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
+		vec2 w3 = f * f * f / 6.0;
+		vec2 w2 = 1.0 - w0 - w1 - w3;
+		vec2 g0 = w0 + w1;
+		vec2 g1 = w2 + w3;
+		vec2 a = (i - 1.0 + w1 / g0) / size;
+		vec2 b = (i + 1.0 + w3 / g1) / size;
+		return (texture2D(uBed, vec2(a.x, a.y)).r * g0.x + texture2D(uBed, vec2(b.x, a.y)).r * g1.x) * g0.y
+			+ (texture2D(uBed, vec2(a.x, b.y)).r * g0.x + texture2D(uBed, vec2(b.x, b.y)).r * g1.x) * g1.y;
 	}
 
-	// A reservoir. Colour comes from the depth over the lake's own bed: water takes out red
-	// light first, then green, so the bed shows through at the edge, the shallows turn green
-	// and the deep basin goes dark blue.
-	void lake(float depth, float shoreN) {
+	// One layer of wind waves: the slope of the shared wave surface, turned by an angle (as its cosine
+	// and sine), at some number of tiles per unit, drifting with the wind.
+	vec2 waves(vec2 p, vec2 turn, float freq, vec2 drift) {
+		vec2 q = vec2(p.x * turn.x - p.y * turn.y, p.x * turn.y + p.y * turn.x) * freq + drift * uTime;
+		vec2 g = texture2D(uWaves, q).rg - 0.5;
+		return vec2(g.x * turn.x + g.y * turn.y, -g.x * turn.y + g.y * turn.x);
+	}
+
+	// A reservoir. depth: of the water here; drawn: how far the lake is down from full, 0..1.
+	void lake(float depth, float drawn) {
 		vec3 V = normalize(cameraPosition - vWorld);
-		float px = gDist * uPixel / max(0.25, V.y);
 		vec2 p = vWorld.xz;
-		// Gusts: ruffled patches and calmer lanes between them.
-		float gust = smoothstep(0.25, 0.75, wnoise(p * 0.16 + vec2(uTime * 0.03, -uTime * 0.015)) * 0.7 + wnoise(p * 0.5 - uTime * 0.02) * 0.3);
-		float sheltered = smoothstep(0.02, 0.6, depth);
-		// Two scales: chop about 300 m across, and fine ripples on it.
-		vec2 chop = ripple(p + vec2(p.y, -p.x) * 0.15, 3.1, px, vec2(0.22, 0.13));
-		vec2 slope = chop * 0.06 * (0.5 + 0.5 * gust);
-		if (uHigh > 0.5) slope += ripple(p.yx * vec2(1.0, 1.6), 9.5, px, vec2(-0.5, 0.42)).yx * 0.065 * (0.25 + 0.75 * gust);
-		slope *= 0.35 + 0.65 * sheltered;
-		vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
-		float ndv = max(dot(n, V), 0.0);
-		float fres = 0.025 + 0.975 * pow(1.0 - ndv, 5.0);
-		vec3 R = reflect(-V, n);
-		vec3 sky = mix(uSkyHorizon, uSkyTop, clamp(R.y * 1.4, 0.0, 1.0));
-		if (uHigh > 0.5) {
-			vec2 cp = R.xz / max(R.y, 0.12) * 0.9 + vec2(uTime * 0.012, uTime * 0.005);
-			float cl = wnoise(cp) * 0.62 + wnoise(cp * 2.7 + 3.1) * 0.38;
-			sky = mix(sky, mix(vec3(0.97, 0.98, 1.0), uSkyHorizon, 0.25), smoothstep(0.52, 0.86, cl) * 0.55 * (1.0 - uLift));
-		}
-		// Near the shore the water mirrors the banks, not the sky: a darker, browner band that
-		// fades toward open water (depth stands in for the distance to the shore).
+		vec4 slow = texture2D(uNoise, p * 0.021 + vec2(uTime * 0.0016, -uTime * 0.0009));
+		vec4 grain = texture2D(uNoise, p * 0.35);
 		float close = 1.0 - smoothstep(60.0, 220.0, gDist);
-		float nearShore = (1.0 - smoothstep(0.1, 0.9, depth)) * close;
-		vec3 hills = mix(vec3(0.16, 0.17, 0.1), vec3(0.32, 0.25, 0.16), wnoise(p * 0.6));
-		sky = mix(sky, hills * (1.0 - 0.75 * uLift), nearShore * 0.7);
-		float lit = 1.0 - 0.75 * uLift;
-		vec3 through = exp(-max(depth, 0.0) * vec3(6.5, 2.7, 2.1));
-		float basin = smoothstep(0.5, 4.5, depth);
-		vec3 water = mix(uShallow * 1.1, uDeep, smoothstep(0.1, 1.1, depth)) * mix(1.0, 0.62, basin);
-		// Wind-ruffled water is a touch lighter; slow patches of silt keep a big lake from being one flat colour.
-		water *= 0.93 + 0.12 * gust + 0.1 * (wnoise(p * 0.33 + 7.0) - 0.5);
-		vec3 bed = uSand * vec3(0.62, 0.56, 0.48) * lit;
-		vec3 body = mix(water * mix(1.0, 0.6, uLift), bed, through);
+		// Wind: gusts ruffle the lake in patches with glassy lanes between, and it lies calm along the shore.
+		float gust = smoothstep(0.3, 0.72, slow.r * 0.65 + texture2D(uNoise, p * 0.072 - vec2(uTime * 0.004, uTime * 0.002)).r * 0.35);
+		float open = smoothstep(0.02, 0.7, depth);
+		vec2 g = waves(p, vec2(0.921, 0.389), 0.13, vec2(0.011, 0.004)) * 0.6;
+		g += waves(p, vec2(0.342, -0.94), 0.37, vec2(-0.02, 0.026));
+		#ifdef HIGH
+			g += waves(p, vec2(-0.72, 0.694), 1.13, vec2(0.06, -0.04)) * (0.35 + 0.9 * gust);
+			g += waves(p, vec2(0.65, 0.76), 3.7, vec2(0.13, 0.17)) * (0.1 + 1.0 * gust) * (1.0 - smoothstep(6.0, 30.0, gDist));
+		#endif
+		float ruffle = (0.25 + 0.75 * gust) * (0.25 + 0.75 * open);
+		g *= 0.3 * ruffle;
+		vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
+		float ndv = max(dot(n, V), 0.02);
+		// Waves too small to see still tilt the water: seen low, a ruffled lake never quite mirrors.
+		float fres = 0.025 + 0.975 * pow(1.0 - ndv, 4.4) * (1.0 - 0.22 * ruffle);
+		vec3 R = reflect(-V, n);
+		R.y = abs(R.y) + 0.05 * ruffle;
+		vec3 sky = mix(uSkyHorizon, uSkyTop, pow(clamp(R.y, 0.0, 1.0), 0.55));
+		#ifdef HIGH
+			vec2 cp = R.xz / max(R.y, 0.15) * 0.11 + vec2(uTime * 0.0012, uTime * 0.0005);
+			float cl = texture2D(uNoise, cp).r;
+			sky = mix(sky, mix(vec3(0.97, 0.98, 1.0), uSkyHorizon, 0.25), smoothstep(0.5, 0.8, cl) * 0.5 * (1.0 - uLift));
+		#endif
+		vec3 sun = uSunColor * mix(1.5, 0.3, uLift) * (0.18 + 0.82 * max(uSunDir.y, 0.0));
+		vec3 light = sun + mix(uSkyHorizon, uSkyTop, 0.45) * mix(0.5, 1.6, uLift);
+		// The hills stand in the water: their real picture on the lake in view, a plain dark band elsewhere.
+		vec3 hills = mix(vec3(0.045, 0.06, 0.025), vec3(0.17, 0.13, 0.065), uGold) * light * 0.7;
+		float band = (1.0 - smoothstep(0.05, 0.2, R.y + (grain.r - 0.5) * 0.08)) * close * 0.8;
+		vec3 mirror = mix(sky, hills, band);
+		#ifdef HIGH
+			if (uReflOn > 0.0 && abs(vRow - uReflLake) < 0.5) {
+				vec4 at = uReflMat * vec4(vWorld, 1.0);
+				vec2 uv = at.xy / at.w;
+				vec2 off = vec2(dot(g, vec2(V.z, -V.x)), dot(g, V.xz)) * vec2(0.10, 0.34);
+				// Ripples smear a reflection up and down more than sideways.
+				vec4 r = texture2D(uRefl, uv + off, 0.6 + 1.6 * ruffle) * 0.5
+					+ texture2D(uRefl, uv + off * 1.9 + vec2(0.0, 0.006), 1.0 + 1.6 * ruffle) * 0.3
+					+ texture2D(uRefl, uv + off * 0.4 - vec2(0.0, 0.008), 1.0 + 1.6 * ruffle) * 0.2;
+				vec3 real = sky * (1.0 - clamp(r.a, 0.0, 1.0)) + r.rgb;
+				mirror = mix(mirror, real, uReflOn);
+			}
+		#endif
+
+		// Looking down into it: the bed near the edge, then the water's own colour. Rivers and bare
+		// banks keep a low lake browner, most of all in its shallows.
+		float silt = clamp(0.12 + 0.75 * drawn + (slow.g - 0.5) * 0.25, 0.0, 1.0);
+		vec3 through = exp(-max(depth, 0.0) * mix(vec3(7.0, 3.4, 4.4), vec3(9.0, 7.0, 10.0), silt));
+		vec3 deep = mix(vec3(0.007, 0.034, 0.05), vec3(0.021, 0.048, 0.05), silt);
+		vec3 shelf = mix(vec3(0.03, 0.07, 0.055), vec3(0.075, 0.08, 0.045), silt);
+		vec3 own = mix(shelf, deep, 1.0 - exp(-max(depth, 0.0) * mix(2.2, 1.3, silt)));
+		own *= 0.84 + 0.25 * (slow.b - 0.5) + 0.34 * gust;
+		vec3 bed = uSand * vec3(0.5, 0.45, 0.37) * (0.7 + 0.6 * grain.b);
+		vec3 body = (own * (1.0 - through) + bed * through) * light;
 		body = mix(body, vTint, uTintMix * smoothstep(45.0, 220.0, gDist));
-		body *= 1.0 - 0.6 * uLift;
-		vec3 col = mix(body, sky, fres * mix(0.85, 0.94, uLift));
-		// A thin broken line of foam lapping at the edge.
-		float lapN = wnoise(p * 7.0 + vec2(uTime * 0.25, -uTime * 0.18));
-		float lapAt = 0.03 + 0.018 * sin(uTime * 0.9 + p.x * 1.7 + p.y * 1.3);
-		float lap = (1.0 - smoothstep(0.012, 0.03, abs(depth + shoreN * 0.4 - lapAt))) * close;
-		col = mix(col, uFoamCol * (1.0 - 0.8 * uLift), lap * smoothstep(0.35, 0.8, lapN) * 0.5);
-		// Sun (or moon) glint: a sharp spark on the ripples in a soft broad sheen.
-		float rs = max(dot(R, uSunDir), 0.0);
-		col += uSunColor * (pow(rs, 260.0) * 2.4 + pow(rs, 28.0) * 0.16 * (0.5 + 0.5 * gust)) * (1.0 - 0.85 * uLift);
-		col += vec3(0.9, 0.95, 1.0) * vHi * mix(0.05, 0.012, uLift);
+		vec3 col = mix(body, mirror, fres);
+		// Sun glitter: a spread of sparks where the ripples catch it, in a soft sheen.
+		float rs = max(dot(normalize(R), uSunDir), 0.0);
+		float spark = pow(rs, mix(500.0, 160.0, gust)) * mix(4.0, 2.2, gust) * smoothstep(0.35, 0.75, grain.b + 0.4 * g.x * 5.0);
+		col += uSunColor * (spark + pow(rs, 24.0) * 0.1 * (0.4 + 0.6 * gust)) * (1.0 - 0.85 * uLift);
+		col += vec3(0.9, 0.95, 1.0) * vHi * mix(0.03, 0.012, uLift);
+		// Along the shore: a wet dark line, then small ripples coming in and a broken thread of foam.
+		float swash = depth - 0.008 - 0.005 * sin(uTime * 0.8 + p.x * 2.1 + p.y * 1.6);
+		float lap = (1.0 - smoothstep(0.004, 0.012, abs(swash - 0.008))) * smoothstep(0.55, 0.9, texture2D(uNoise, p * 1.1).g * 0.6 + slow.r * 0.5);
+		float inRow = smoothstep(0.75, 1.0, sin((depth - uTime * 0.012) * 170.0)) * exp(-depth * 26.0) * smoothstep(0.45, 0.7, grain.r);
+		col += (vec3(0.62, 0.66, 0.66) * light - col) * clamp(lap * 0.35 + inRow * 0.16, 0.0, 1.0) * close;
 		// Moon path: a broken, stretched band of glints across the water toward the camera.
 		if (uLift > 0.0) {
 			vec3 Rn = normalize(R);
@@ -164,8 +213,8 @@ const FRAG = `
 			col += uLift * uSunColor * (path * 0.12 * (1.0 - ndv) * (1.0 - ndv) + disc * 0.3);
 		}
 		float fog = smoothstep(uFogNear, uFogFar, gDist);
-		// The water thins to nothing over its last few metres, so the waterline is soft, not cut.
-		float edgeA = smoothstep(0.0, mix(0.11, 0.05, close), depth + shoreN * 0.6);
+		// The water thins to nothing over its last few metres, a pixel or two wide.
+		float edgeA = smoothstep(0.0, max(0.006, fwidth(depth) * 1.5), depth);
 		gl_FragColor = vec4(mix(col, uFogColor, fog), uAlpha * edgeA);
 		#include <tonemapping_fragment>
 		#include <encodings_fragment>
@@ -183,17 +232,16 @@ const FRAG = `
 		}
 		// Water depth from the lake's bed map (depth below full pool): crisp organic shoreline and
 		// shallow-to-deep colour.
-		float depth = 6.0;
-		float shoreN = 0.0;
-		if (vRow >= 0.0) {
-			float below = texture2D(uBed, vec2(vUv.x, (vRow + vUv.y) / uRows)).r * uBedScale;
-			shoreN = (wnoise(vWorld.xz * 2.4) - 0.5) * 0.035;
-			depth = vYl - (vFull - below);
-			if (depth < 0.0) discard;
-		}
 		gDist = length(cameraPosition - vWorld);
 		if (vRow >= 0.0) {
-			lake(depth, shoreN);
+			// Coves and points along the shore, from large to small: only ever inward, so the water never
+			// climbs the bank.
+			vec4 a = texture2D(uNoise, vWorld.xz * 0.055 + 0.2);
+			vec4 b = texture2D(uNoise, vWorld.xz * 0.29);
+			float cove = (1.0 - a.r) * 0.26 + (1.0 - b.r) * 0.12 + (1.0 - b.b) * 0.03;
+			float depth = vYl - (vFull - bedBelow(vUv)) - cove * smoothstep(0.9, 0.0, vYl - (vFull - bedBelow(vUv))) + 0.03;
+			if (depth < 0.0) discard;
+			lake(depth, clamp((vFull - vYl) / 3.0, 0.0, 1.0));
 			return;
 		}
 		vec2 p = vWorld.xz * uScale;
@@ -264,44 +312,39 @@ function makeMaterial(THREE, shared, own) {
 		fragmentShader: FRAG,
 		uniforms: { ...shared, ...own },
 		transparent: own.uAlpha.value < 1,
+		defines: shared.uHigh.value ? { HIGH: 1 } : {},
+		extensions: { derivatives: true },
 	});
 }
 
-// Depth below the full pool for every lake, sampled over its water plane, packed one lake
-// per band of rows into a byte texture (linear filtering works everywhere).
-const BED_W = 64;
-const BED_H = 48;
-function bedAtlas(THREE, basins) {
+// Depth below the full pool for every lake, sampled over its water plane, packed one lake per band
+// of rows into a half-float texture.
+function bedAtlas(THREE, basins, high) {
+	const [ W, H ] = high ? [ 88, 66 ] : [ 64, 48 ];
 	const list = basins.basins;
-	const below = new Float32Array(BED_W * BED_H * list.length);
-	let scale = 0.5;
+	const data = new Uint16Array(W * H * list.length * 4);
 	list.forEach((b, k) => {
-		for (let j = 0; j < BED_H; j++) {
-			for (let i = 0; i < BED_W; i++) {
+		for (let j = 0; j < H; j++) {
+			for (let i = 0; i < W; i++) {
 				// Same mapping as the plane: uv.x along u from u0 to 1.45 Lu, uv.y across v.
-				const u = b.u0 + (b.Lu * 1.45 - b.u0) * (i + 0.5) / BED_W;
-				const v = (0.5 - (j + 0.5) / BED_H) * 2.9 * b.Lv;
+				const u = b.u0 + (b.Lu * 1.45 - b.u0) * (i + 0.5) / W;
+				const v = (0.5 - (j + 0.5) / H) * 2.9 * b.Lv;
 				const [ x, z ] = b.toWorld(u, v);
 				const sfc = basins.surfaceAt(x, z);
-				const d = Math.max(0, b.P - (sfc ? sfc.h : b.P + 1));
-				below[(k * BED_H + j) * BED_W + i] = d;
-				scale = Math.max(scale, d);
+				// (Above the full pool counts as a bank rising from it, so a shore's slope runs on through it.)
+				data[((k * H + j) * W + i) * 4] = THREE.DataUtils.toHalfFloat(Math.max(-0.6, b.P - (sfc ? sfc.h : b.P + 1)));
 			}
 		}
 	});
-	const bytes = new Uint8Array(below.length * 4);
-	below.forEach((d, n) => {
-		bytes[n * 4] = Math.round(d / scale * 255);
-		bytes[n * 4 + 3] = 255;
-	});
-	const tex = new THREE.DataTexture(bytes, BED_W, BED_H * list.length, THREE.RGBAFormat);
+	const tex = new THREE.DataTexture(data, W, H * list.length, THREE.RGBAFormat, THREE.HalfFloatType);
 	tex.magFilter = THREE.LinearFilter;
 	tex.minFilter = THREE.LinearFilter;
 	tex.needsUpdate = true;
-	return { tex, scale };
+	return { tex, cells: new THREE.Vector2(W, H) };
 }
 
-export function createLakes(THREE, basins, shared) {
+// textures: from waterTextures.js; the reflection (lakeReflection.js) fills in uRefl and its friends.
+export function createLakes(THREE, basins, shared, textures) {
 	const list = basins.basins;
 	const geom = new THREE.PlaneGeometry(1, 1);
 	geom.rotateX(-Math.PI / 2);
@@ -311,7 +354,7 @@ export function createLakes(THREE, basins, shared) {
 	// Arch clip in the plane's uv: bow depth along u, and the wall's half-width across v.
 	const span = (b) => b.Lu * 1.45 - b.u0;
 	geom.setAttribute("aArch", new THREE.InstancedBufferAttribute(new Float32Array(list.flatMap((b) => [ b.dam.bulge * b.dam.halfWidth / span(b), b.dam.halfWidth / (2.9 * b.Lv) ])), 2));
-	const bed = bedAtlas(THREE, basins);
+	const bed = bedAtlas(THREE, basins, shared.uHigh.value > 0);
 	const mat = makeMaterial(THREE, shared, {
 		uScale: { value: 0.9 },
 		uTintMix: { value: 0.05 },
@@ -321,7 +364,14 @@ export function createLakes(THREE, basins, shared) {
 		uShallow: { value: new THREE.Color(0x276a7d) },
 		uBed: { value: bed.tex },
 		uRows: { value: list.length },
-		uBedScale: { value: bed.scale },
+		uBedCells: { value: bed.cells },
+		uNoise: textures.uNoise,
+		uWaves: textures.uWaves,
+		uRefl: { value: null },
+		uReflMat: { value: new THREE.Matrix4() },
+		uReflLake: { value: -1 },
+		uReflOn: { value: 0 },
+		uGold: { value: 0.5 },
 		uSand: { value: new THREE.Color(0xa69b7e) },
 		uFoamCol: { value: new THREE.Color(0xf0f7f8) },
 	});
@@ -352,6 +402,10 @@ export function createLakes(THREE, basins, shared) {
 			mesh.instanceMatrix.needsUpdate = true;
 			mesh.instanceColor.needsUpdate = true;
 		},
+		// How cured the land is this month (0 green, 1 golden): the hills' colour in the water.
+		setGold(v) {
+			mat.uniforms.uGold.value = v;
+		},
 		setHighlight(index) {
 			const arr = geom.attributes.aHighlight.array;
 			arr.fill(0);
@@ -373,7 +427,7 @@ export function createOcean(THREE, shared) {
 		uShallow: { value: new THREE.Color(0x2c6178) },
 		uBed: { value: null },
 		uRows: { value: 1 },
-		uBedScale: { value: 1 },
+		uBedCells: { value: new THREE.Vector2(1, 1) },
 		uSand: { value: new THREE.Color(0) },
 		uFoamCol: { value: new THREE.Color(0) },
 	});

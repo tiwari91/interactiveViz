@@ -783,6 +783,16 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		seq.length = 0;
 		seq.push(...smoothCourse(router.drape(intoBed(from, list[i])), ground, { radius: SMOOTH, climb: CLIMB * 0.97 }));
 	});
+	// A dam's river that ends in the next lake down runs on over that lake's bed to its deepest part,
+	// so it still meets the water in a drought (what lies under water is hidden).
+	outSeq.forEach((seq, di) => {
+		if (joins[di] || seq.length < 7) return;
+		const [ ex, , ez ] = seq[seq.length - 1];
+		const lake = lakeAt(ex, ez, list[di], 1.12);
+		if (!lake || lake.toLocal(ex, ez)[0] < lake.dam.u) return;
+		const bed = router.drape(intoBed([ [ ex, ez ] ], lake)).slice(1);
+		if (bed.length > 2) outSeq[di] = [ ...smoothCourse([ ...seq, ...bed ], ground, { radius: SMOOTH, climb: CLIMB * 0.97 }) ];
+	});
 	// Near a point of another line? (its bounding box first, so far-off lines cost nothing)
 	const boxOf = (sq) => sq.reduce((o, p) => [ Math.min(o[0], p[0]), Math.min(o[1], p[2]), Math.max(o[2], p[0]), Math.max(o[3], p[2]) ], [ Infinity, Infinity, -Infinity, -Infinity ]);
 	const MEET = 0.45;
@@ -1512,7 +1522,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		},
 		state: () => list.map((b, i) => ({
 			id: b.r.id,
-			width: release[i] > 0.001 && lengths[i] > 0 ? widthFor(KIND.OUTFLOW, release[i]) * scales[i] : 0,
+			width: release[i] > 0.001 && lengths[i] > 0 ? 2 * widthFor(KIND.OUTFLOW, release[i]) * scales[i] : 0, // bank to bank (widthFor is half of it)
 			length: lengths[i],
 			into: into[i],
 			joins: joins[i],

@@ -19,7 +19,7 @@ const WIDTH_GLSL = `
 	}
 	// How full the channel is, 0..1: the level at which the water is as wide as the release makes it.
 	float stageOf(float kind, float rel) {
-		return pow(widthFor(kind, rel) / widthFor(kind, 1.0), 1.9);
+		return 0.045 * step(0.001, rel) + 0.955 * pow(widthFor(kind, rel) / widthFor(kind, 1.0), 1.9);
 	}`;
 
 const VERT = `

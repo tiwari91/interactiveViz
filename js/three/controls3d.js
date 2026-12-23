@@ -115,6 +115,17 @@ export function createControls3D(stage, data, handlers) {
 
 	const stageRoot = stage.closest?.("#stage") || stage.parentElement || stage;
 	return {
+		// How far down the toolbar reaches from the top of the stage with no detail card open (it wraps
+		// beside one), also while it is still hidden.
+		barBottom() {
+			const was = bar.hidden;
+			bar.hidden = false;
+			bar.style.maxWidth = "calc(100% - 24px)";
+			const y = bar.offsetTop + bar.offsetHeight;
+			bar.style.maxWidth = "";
+			bar.hidden = was;
+			return y;
+		},
 		show(on) {
 			bar.hidden = !on;
 			if (!on) {

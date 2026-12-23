@@ -501,7 +501,7 @@ main > .intro, main > .about, main > .exhibitions, main > .research { max-width:
 	backdrop-filter: blur(8px);
 	-webkit-backdrop-filter: blur(8px);
 	color: var(--ink-2);
-	max-width: calc(100% - 430px);
+	max-width: calc(100% - 494px);
 }
 body[data-mode="3d"] .stage-hint { left: 12px; }
 .header-actions .sound-toggle, .header-actions .theme-toggle { width: 36px; height: 36px; }

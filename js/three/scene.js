@@ -1,8 +1,54 @@
 // Renderer, camera, orbit controls and lights for the 3D view.
-export function homePose(aspect) {
-	return aspect < 1
-		? { target: [ -20, 0, 20 ], dist: 1700, polar: 0.78, az: 0.6 }
-		: { target: [ 30, 0, 40 ], dist: 1180, polar: 0.86, az: -0.08 };
+import { poseToPosition } from "./camera.js";
+
+const FOV = 36;
+// Distance the lake-name ranges in labels.js were chosen for (the wide state view).
+export const LABEL_DIST = 1180;
+// The state view. A portrait stage keeps a fixed pose; a wide one turns the state a little, so its long
+// axis uses the width, and comes as close as the free area allows (see fitPose).
+const PORTRAIT = { target: [ -20, 0, 20 ], dist: 1700, polar: 0.78, az: 0.6 };
+const WIDE = { polar: 0.8, az: -0.42 };
+const wideAngles = (free) => {
+	// A short, very wide area (a laptop's stage): turn and tilt further, or the state would be tiny.
+	const extra = Math.min(1, Math.max(0, (free[2] - free[0]) / Math.max(1, free[3] - free[1]) - 2.3) / 0.8);
+	return { polar: WIDE.polar + 0.08 * extra, az: WIDE.az - 0.2 * extra };
+};
+
+// The state view for a stage of w x h pixels. pts: the state's outline on the ground, [x, y, z] each;
+// free: [x0, y0, x1, y1], the part of the stage no button covers.
+export function homePose(THREE, w, h, pts, free) {
+	return w < h ? PORTRAIT : fitPose(THREE, w, h, pts, free, wideAngles(free));
+}
+
+// The closest pose, at a given polar angle and azimuth, that shows every point inside the free area,
+// centred in it. Each round scales the distance and slides the target by what is still off.
+export function fitPose(THREE, w, h, pts, free, { polar, az }) {
+	const cam = new THREE.PerspectiveCamera(FOV, w / h, 1, 12000);
+	const v = new THREE.Vector3();
+	const pose = { target: [ 0, 0, 0 ], dist: LABEL_DIST, polar, az };
+	const [ fw, fh ] = [ free[2] - free[0], free[3] - free[1] ];
+	for (let n = 0; n < 24; n++) {
+		cam.position.copy(poseToPosition(THREE, pose));
+		cam.lookAt(...pose.target);
+		cam.updateMatrixWorld();
+		let [ x0, y0, x1, y1 ] = [ Infinity, Infinity, -Infinity, -Infinity ];
+		for (const p of pts) {
+			v.set(...p).project(cam);
+			const x = (v.x + 1) / 2 * w;
+			const y = (1 - v.y) / 2 * h;
+			x0 = Math.min(x0, x);
+			x1 = Math.max(x1, x);
+			y0 = Math.min(y0, y);
+			y1 = Math.max(y1, y);
+		}
+		const units = 2 * pose.dist * Math.tan(FOV * Math.PI / 360) / h; // world units per pixel at the target
+		const dx = ((x0 + x1) - (free[0] + free[2])) / 2 * units;
+		const dy = ((y0 + y1) - (free[1] + free[3])) / 2 * units / Math.cos(polar);
+		pose.target[0] += dx * Math.cos(az) + dy * Math.sin(az);
+		pose.target[2] += -dx * Math.sin(az) + dy * Math.cos(az);
+		pose.dist *= Math.max((x1 - x0) / fw, (y1 - y0) / fh);
+	}
+	return pose;
 }
 
 // Compare split on a wide stage: California's long axis runs across the screen (seen from
@@ -37,7 +83,7 @@ export function createScene(THREE, container, quality) {
 
 	const scene = new THREE.Scene();
 	scene.fog = new THREE.Fog(0xd3e2ee, 900, 3000);
-	const camera = new THREE.PerspectiveCamera(36, 1, 1, 12000);
+	const camera = new THREE.PerspectiveCamera(FOV, 1, 1, 12000);
 
 	const controls = new THREE.OrbitControls(camera, renderer.domElement);
 	controls.enableDamping = true;

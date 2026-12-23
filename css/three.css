@@ -28,6 +28,12 @@
 	cursor: pointer;
 }
 
+/* On a laptop-width page the toolbar still fits on one line, which leaves the state more room. */
+@media (min-width: 901px) and (max-width: 1360px) {
+	.controls-3d { gap: 5px; }
+	.controls-3d .chip { padding: 0 8px; }
+}
+
 .chip svg { width: 14px; height: 14px; fill: currentColor; }
 
 .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }

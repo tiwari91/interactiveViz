@@ -3,7 +3,7 @@
 //   PLAYWRIGHT_FROM (or PW_REQUIRE)=/path/to/package.json picks the playwright install.
 //   CHROME_ARGS replaces the default GL flags (Metal on a Mac, SwiftShader elsewhere).
 //   ONLY=zoom | layers | drought | firstvisit | years runs one group of checks.
-//   SECTION=base,2d,3d-a,3d-b,motion,phone runs only those parts; node tests/run.mjs runs all parts side by side.
+//   SECTION=base,2d,3d-a,3d-b,motion,ux,phone runs only those parts; node tests/run.mjs runs all parts side by side.
 //   SHOTS=all also saves the screenshot gallery (close-ups and dam angles), which no check reads.
 // Serves the repo on a free port, runs the checks, saves screenshots to tests/screenshots/.
 // Every expected count comes from the data files, never a hard-coded number.
@@ -33,7 +33,7 @@ function serve() {
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-// SECTION=base,2d,3d-a,3d-b,motion,phone runs only those parts (tests/run.mjs runs them side by side).
+// SECTION=base,2d,3d-a,3d-b,motion,ux,phone runs only those parts (tests/run.mjs runs them side by side).
 const SECTIONS = process.env.SECTION ? process.env.SECTION.split(",") : null;
 const want = (s) => !SECTIONS || SECTIONS.includes(s);
 const ALL_SHOTS = process.env.SHOTS === "all";
@@ -45,8 +45,8 @@ function check(name, ok, detail = "") {
 	console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
 }
 
-async function openPage(browser, base, { phone = false, scheme = "light", query = "", noWebGL = false, reducedMotion = "no-preference", welcome = false } = {}) {
-	const ctx = await browser.newContext({ ...(phone ? devices["iPhone 12"] : { viewport: { width: 1440, height: 1000 } }), colorScheme: scheme, reducedMotion });
+async function openPage(browser, base, { phone = false, scheme = "light", query = "", noWebGL = false, reducedMotion = "no-preference", welcome = false, viewport = { width: 1440, height: 1000 } } = {}) {
+	const ctx = await browser.newContext({ ...(phone ? devices["iPhone 12"] : { viewport }), colorScheme: scheme, reducedMotion });
 	const page = await ctx.newPage();
 	if (noWebGL) {
 		await page.addInitScript(() => {
@@ -713,8 +713,7 @@ async function droughtChecks(page) {
 	await page.waitForTimeout(800);
 	const clash = await page.evaluate(() => {
 		const boxes = [ ...document.querySelectorAll(".dpath-stop.on .dpath-text") ].map((e) => e.getBoundingClientRect());
-		// Names that step back under a date label (faded, like under the record-low label) do not count.
-		const names = [ ...document.querySelectorAll(".labels-3d .lbl-text:not(.far):not(.under-path)") ].filter((e) => e.closest(".lbl").style.display !== "none" && e.getBoundingClientRect().width).map((e) => e.getBoundingClientRect());
+		const names = [ ...document.querySelectorAll(".labels-3d .lbl-text:not(.far)") ].filter((e) => e.closest(".lbl").style.display !== "none" && e.getBoundingClientRect().width).map((e) => e.getBoundingClientRect());
 		const ov = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
 		return { stops: boxes.length, hits: boxes.filter((b) => names.some((n) => ov(b, n))).length };
 	});
@@ -785,6 +784,48 @@ async function droughtChecks(page) {
 	check("Follow: a user zoom turns follow off", (await page.locator(".js-follow").getAttribute("aria-pressed")) === "false" && !(await page.evaluate(() => window.droughtViz.views["3d"].ui.follow)));
 	await page.evaluate(() => window.droughtViz.views["3d"].debug().home());
 	await waitStill(page, 300);
+}
+
+// The state view: the whole outline inside the area no button covers, centred, and the same picture
+// after "Reset view", at three desktop sizes.
+async function homeViewChecks(browser, base) {
+	for (const [ width, height ] of [ [ 1280, 720 ], [ 1440, 900 ], [ 1920, 1080 ] ]) {
+		const { ctx, page } = await openPage(browser, base, { query: "?mode=3d", viewport: { width, height } });
+		await waitStill(page, 600);
+		const read = () => page.evaluate(() => {
+			const c = window.droughtViz.views["3d"].debug();
+			const s = document.querySelector("#stage").getBoundingClientRect();
+			const over = [ ...document.querySelectorAll(".controls-3d .chip, .map-dock > *") ].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+			// The free area, measured here from the page itself.
+			const top = Math.max(...over.filter((r) => r.top < s.top + s.height / 2).map((r) => r.bottom)) - s.top;
+			const bottom = Math.min(...over.filter((r) => r.top > s.top + s.height / 2).map((r) => r.top)) - s.top;
+			return { box: c.outlineBox(), free: [ 0, top, s.width, bottom ], pose: c.pose(), az: c.pose().az };
+		});
+		const a = await read();
+		const [ b, f ] = [ a.box, a.free ];
+		const size = `${width}x${height}`;
+		const offX = (b[0] + b[2] - f[0] - f[2]) / 2;
+		const offY = (b[1] + b[3] - f[1] - f[3]) / 2;
+		const fill = Math.max((b[2] - b[0]) / (f[2] - f[0]), (b[3] - b[1]) / (f[3] - f[1]));
+		check(`State view ${size}: the whole state is inside the free area, centred and filling it`, b[0] >= f[0] && b[1] >= f[1] && b[2] <= f[2] && b[3] <= f[3] && Math.abs(offX) < 6 && Math.abs(offY) < 6 && fill > 0.9,
+			`outline ${b.map(Math.round)} in ${f.map(Math.round)}, off centre ${offX.toFixed(1)}, ${offY.toFixed(1)} px, fills ${(fill * 100).toFixed(0)}%`);
+		// From another place: fly to a lake (its card opens), then reset.
+		await setState(page, { selected: "ORO" });
+		await waitStill(page, 300);
+		await page.locator("#reset-view").click();
+		await setState(page, { selected: null });
+		await waitStill(page, 600);
+		const z = (await read()).box;
+		const drift = Math.max(...z.map((v, i) => Math.abs(v - b[i])));
+		check(`State view ${size}: Reset view returns to the same picture`, drift < 1, `outline within ${drift.toFixed(2)} px`);
+		if (width === 1440) {
+			await page.setViewportSize({ width: 1280, height: 720 });
+			await waitStill(page, 800);
+			const r = await read();
+			check("State view: it refits when the window changes size", r.box[0] >= r.free[0] && r.box[1] >= r.free[1] && r.box[2] <= r.free[2] && r.box[3] <= r.free[3], `${r.box.map(Math.round)} in ${r.free.map(Math.round)}`);
+		}
+		await ctx.close();
+	}
 }
 
 // First visit: welcome card, the "More" menu, the stage filling the first screen, one label per drought path,
@@ -1423,7 +1464,7 @@ async function main() {
 			check("Record-low ring shows only in a lake's lowest month, with its % from the data, then fades",
 				!r0.on && r1.on && r1.id === pick.ids[0] && r1.text.includes(pctTxt) && /lowest since 2011/.test(r1.text) && vis > 0.5 && !r2.on && !r3.on,
 				`${rec.length} record months; ${r1.text} at ${(await stateOf(page)).dateIndex}; month before ${r0.on}, after ${r2.on}, 5.5 s later ${r3.on}`);
-			check("Record-low label never covers a lake name (it moves, or the name steps back)", r1.clash.length === 0, `${r1.clash.join(", ") || "no clash"}, ${r1.dimmed} dimmed`);
+			check("Record-low label never covers a lake name (it moves, or the name gives way)", r1.clash.length === 0, r1.clash.join(", ") || "no clash");
 			// During the replay at 1x a month lasts a fraction of a second: the ring stays its own
 			// few seconds while later months play on, then fades by itself.
 			// A record month with no other record in the next two years, so nothing replaces it.
@@ -1574,7 +1615,7 @@ async function main() {
 		check("No lake water above the shoreline: the water fades out where the bed meets the level", await debug3d(page, "c.lakeEdgeSoft()"));
 		check("Rivers have trees and boulders along their banks", rip.pine + rip.broad > 1000 && rip.rock > 200, `${rip.pine} conifers, ${rip.broad} broadleaf, ${rip.rock} boulders`);
 		check("Bank trees grow only on vegetated ground", rip.minVeg >= 0.05, `lowest vegetation under a tree ${rip.minVeg.toFixed(2)}`);
-		const homeDist = await page.evaluate(() => { const v = window.droughtViz.views["3d"].debug(); return v.sc.camera.aspect >= 1 ? 1180 : 1700; });
+		const homeDist = Math.round(await debug3d(page, "c.homePose().dist"));
 		check("Bank trees fade out well before the state overview", rip.fade[1] < homeDist / 2, `gone by ${rip.fade[1]} units; overview at ${homeDist}`);
 			allErrors.push(...errors);
 			await ctx.close();
@@ -2175,6 +2216,9 @@ async function main() {
 			await ctx.close();
 		}
 
+		}
+		if (want("ux")) {
+			await homeViewChecks(browser, base);
 		}
 		if (want("phone")) {
 		// ---------- iPhone 12 ----------

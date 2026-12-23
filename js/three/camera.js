@@ -25,11 +25,13 @@ function lerpPose(a, b, t) {
 	};
 }
 
-// Returns a per-frame stepper; true when finished.
-export function flyTo(THREE, camera, controls, to, duration = 1400) {
+// Returns a per-frame stepper; true when finished. The destination can be a function, asked again
+// every frame: the state view moves when the stage changes size during the flight.
+export function flyTo(THREE, camera, controls, dest, duration = 1400) {
 	const from = poseOf(THREE, camera, controls);
 	const start = performance.now();
 	return (now) => {
+		const to = typeof dest === "function" ? dest() : dest;
 		const t = Math.min(1, (now - start) / duration);
 		const p = lerpPose(from, to, ease(t));
 		// Lift a little mid-flight so long moves arc over the terrain.

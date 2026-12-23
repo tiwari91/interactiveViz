@@ -1,7 +1,7 @@
 // 3D view: real terrain with carved reservoirs, dams and rivers. Handles the
 // month animation, picking, fly-to, drought replay, compare split and sound cues.
 import { loadThree, webglAvailable } from "./three/loader.js";
-import { createScene, homePose, comparePose, STREET_DIST, MIN_DIST } from "./three/scene.js";
+import { createScene, homePose, comparePose, LABEL_DIST, STREET_DIST, MIN_DIST } from "./three/scene.js";
 import { createWorld, loadElevation, EXAGGERATION } from "./three/world.js";
 import { createBasins } from "./three/basins.js";
 import { createTerrain } from "./three/terrain.js";
@@ -291,11 +291,37 @@ export function createView3D(container, data, store, tooltip, audio) {
 
 		// Camera: start pulled back, then settle on the home pose.
 		sc.resize();
-		const home = () => homePose(sc.camera.aspect);
+		// The state view: the whole outline, centred in what the toolbar and the bottom buttons leave
+		// free. Worked out once per stage size.
+		const outline = [];
+		{
+			const walk = (c) => (typeof c[0] === "number" ? outline.push(world.project(c)) : c.forEach(walk));
+			walk((data.outline.geometry ?? data.outline).coordinates);
+			outline.forEach((p, i) => (outline[i] = [ p[0], Math.max(0, world.groundY(p[0], p[1])), p[1] ]));
+		}
+		const HOME_PAD = 8;
+		let homeKey = "";
+		let homeNow = null;
+		const freeArea = () => {
+			const barH = controls.barBottom();
+			const dock = stage.querySelector(".map-dock");
+			return [ HOME_PAD, barH + HOME_PAD, container.clientWidth - HOME_PAD, (dock ? dock.offsetTop : container.clientHeight) - HOME_PAD ];
+		};
+		function measureHome() {
+			const [ w, h ] = [ container.clientWidth, container.clientHeight ];
+			if (!w || !h) return;
+			const free = freeArea();
+			const key = [ w, h, ...free ].join();
+			if (key === homeKey) return;
+			homeKey = key;
+			homeNow = homePose(THREE, w, h, outline, free);
+		}
+		measureHome();
+		const home = () => homeNow;
 		const start = { ...home(), dist: home().dist * 1.35, polar: home().polar * 0.8 };
 		sc.controls.target.set(...start.target);
 		sc.camera.position.copy(poseToPosition(THREE, start));
-		let mover = flyTo(THREE, sc.camera, sc.controls, home(), motionMs(1800));
+		let mover = flyTo(THREE, sc.camera, sc.controls, home, motionMs(1800));
 		const replayMsPerMonth = Math.max(REPLAY_MIN_MS_PER_MONTH, REPLAY_TOTAL_MS / Math.max(1, data.months.length - 1));
 		let replayFn = null;
 		let replayStart = 0;
@@ -413,7 +439,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				e.preventDefault();
 				zoomOrNote(e.key === "+" || e.key === "=" ? 0.7 : 1 / 0.7);
 			} else if (e.key === "Escape" && !store.get().selected) {
-				mover = flyTo(THREE, sc.camera, sc.controls, home(), motionMs(1200));
+				mover = flyTo(THREE, sc.camera, sc.controls, home, motionMs(1200));
 			}
 		});
 		canvas.addEventListener("blur", () => {
@@ -1047,7 +1073,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				}
 			}
 			// Compare: each half carries its own month's dots and names, clipped to that half.
-			const reachScale = home().dist / homePose(1.6).dist;
+			const reachScale = home().dist / LABEL_DIST;
 			if (ui.comparing) {
 				if (!labelsLeft) labelsLeft = createLabels(THREE, container, basins, maxCap);
 				if (leftIndex !== ui.compareIndex) {
@@ -1274,7 +1300,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			if (id === followId) return;
 			followId = id;
 			if (back) {
-				mover = flyTo(THREE, sc.camera, sc.controls, home(), 1800);
+				mover = flyTo(THREE, sc.camera, sc.controls, home, 1800);
 				return;
 			}
 			const b = basins.byId.get(id);
@@ -1325,8 +1351,24 @@ export function createView3D(container, data, store, tooltip, audio) {
 				if (s.selected && s.mode === "3d") focus(s.selected);
 			}
 		});
-		const ro = new ResizeObserver(() => sc.resize());
+		// A view resting on the state view stays on it when the stage changes size.
+		const refit = () => {
+			const was = home();
+			measureHome();
+			if (home() === was || mover || replayFn || zoom.active) return;
+			const now = poseOf(THREE, sc.camera, sc.controls);
+			const off = Math.hypot(...now.target.map((c, i) => c - was.target[i])) + Math.abs(now.dist - was.dist);
+			if (off > 2 || Math.abs(now.az - was.az) > 0.01 || Math.abs(now.polar - was.polar) > 0.01) return;
+			sc.controls.target.set(...home().target);
+			sc.camera.position.copy(poseToPosition(THREE, home()));
+		};
+		const ro = new ResizeObserver(() => {
+			sc.resize();
+			refit();
+		});
 		ro.observe(container);
+		// The toolbar can wrap onto another line once the web fonts are in.
+		document.fonts?.ready.then(refit);
 
 		return {
 			THREE,
@@ -1343,7 +1385,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				cancelAnimationFrame(raf);
 			},
 			home() {
-				mover = flyTo(THREE, sc.camera, sc.controls, home(), motionMs(1200));
+				mover = flyTo(THREE, sc.camera, sc.controls, home, motionMs(1200));
 				audio.whoosh();
 			},
 			// Curated postcard camera viewpoints (overview, Sierra spine, major dams, Delta, SoCal).
@@ -1444,7 +1486,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			zoomTo(k) {
 				const d = sc.camera.position.distanceTo(sc.controls.target);
 				if (k <= 1.001) {
-					mover = flyTo(THREE, sc.camera, sc.controls, home(), motionMs(1200));
+					mover = flyTo(THREE, sc.camera, sc.controls, home, motionMs(1200));
 					return;
 				}
 				zoomBy(home().dist / k / d);
@@ -1456,7 +1498,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				const cp = comparePose(sc.camera.aspect);
 				if (!cp || now.dist < home().dist * 0.6) return;
 				if (!on && Math.abs(now.az - cp.az) > 0.05) return;
-				mover = flyTo(THREE, sc.camera, sc.controls, on ? cp : home(), motionMs(1200));
+				mover = flyTo(THREE, sc.camera, sc.controls, on ? cp : home, motionMs(1200));
 			},
 			preset(name) {
 				preset = usePreset(name);
@@ -1728,6 +1770,18 @@ export function createView3D(container, data, store, tooltip, audio) {
 			linksVisible: () => links.visibleCount(),
 			setLinks: (v) => links.setShowAll(v),
 			pose: () => poseOf(THREE, sc.camera, sc.controls),
+			// For tests: the state view's pose, the free area it is fitted to, and the box the state's
+			// outline takes on screen now ([x0, y0, x1, y1] in stage pixels).
+			homePose: () => home(),
+			freeArea,
+			outlineBox() {
+				const [ w, h ] = [ container.clientWidth, container.clientHeight ];
+				const px = outline.map((p) => {
+					v3.set(p[0], p[1] * vScale, p[2]).project(sc.camera);
+					return [ (v3.x + 1) / 2 * w, (1 - v3.y) / 2 * h ];
+				});
+				return [ d3.min(px, (p) => p[0]), d3.min(px, (p) => p[1]), d3.max(px, (p) => p[0]), d3.max(px, (p) => p[1]) ];
+			},
 			moving: () => Boolean(mover || replayFn || zoom.active),
 			// For tests: ground point under a client position, and a world point's client position.
 			groundUnder: (x, y) => groundUnder(x, y)?.toArray() ?? null,

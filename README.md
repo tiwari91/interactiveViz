@@ -45,6 +45,10 @@ The original 2016 page is kept, unchanged apart from data paths, in [`legacy/`](
   release (deep rumble for a big full dam, thin hiss for a small low one, a crashing layer when the spillway
   runs above ~90%). In 3D the nearest dams are mixed by distance and direction; the detail card shows each
   dam's sound level and can solo it. A limiter keeps loud months from clipping.
+- **State view.** The opening 3D camera, "Reset view" and the 1x zoom are the same view: the closest one that shows the
+  whole outline of the state, centred between the toolbar and the bottom buttons, turned so its long side uses the width.
+  It is worked out from the stage's size (`fitPose` in `js/three/scene.js`) and follows a window resize. Portrait phones keep
+  a fixed view.
 - Opens in 3D (2D if WebGL is off); `?mode=2d` or a previous choice of 2D is remembered.
 - One shared **timeline** (play/pause and scrub over a statewide storage sparkline), legend and summary panel
   for both views. Light/dark theme, works on phones.
@@ -230,6 +234,7 @@ saves screenshots to `tests/screenshots/`.
 CHROME_BIN=/path/to/chrome-headless-shell node tests/check.mjs
 # PLAYWRIGHT_FROM=/path/to/package.json selects which install of playwright to load
 # ONLY=zoom (or layers, drought, years) runs one group of checks, in a couple of minutes
+# SECTION=base (or 2d, 3d-a, 3d-b, motion, ux, phone) runs one part; ux covers the state view
 ```
 
 On a Mac the checks draw with the GPU through Metal, so the full run takes about 8 minutes; elsewhere they use

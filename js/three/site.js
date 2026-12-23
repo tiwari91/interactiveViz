@@ -333,7 +333,7 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 		uGold: { value: 0.5 }, uSand: { value: new THREE.Color(0xa69b7e) }, uFoamCol: { value: new THREE.Color(0xf0f7f8) },
 		uLevel: { value: level }, uPool: { value: basin.P }, uPicked: { value: 0 }, uTint: { value: new THREE.Color(0) },
 	}, true);
-	const sheet = (tris, mat, dryIs) => {
+	const sheet = (tris, mat, bedOf) => {
 		const pos = [];
 		const bed = [];
 		const index = [];
@@ -345,7 +345,7 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 					at.set(i, bed.length);
 					const [ x, z ] = toXZ(g.west + (i % g.cols) * g.step, g.north - Math.floor(i / g.cols) * g.step);
 					pos.push(x, 0, z);
-					bed.push(dryIs(g, i) ? Math.max(g.h[i], basin.P + 0.03) : g.h[i]);
+					bed.push(bedOf(g, i));
 				}
 				index.push(at.get(i));
 			}
@@ -364,12 +364,14 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 		const [ u, v ] = basin.toLocal(...toXZ(g.west + (i % g.cols) * g.step, g.north - Math.floor(i / g.cols) * g.step));
 		return u < basin.damU(v) - 0.12 && u > -12 && Math.abs(v) < basin.dam.halfWidth + 3;
 	};
-	const water = sheet(wetTris, lakeMat(basin.P, uRefl), (g, i) => !g.lake[i] && wallSide(g, i));
+	const water = sheet(wetTris, lakeMat(basin.P, uRefl), (g, i) => (!g.lake[i] && wallSide(g, i) ? Math.max(g.h[i], basin.P + 0.03) : g.h[i]));
 	const lakeU = water.material.uniforms;
 	const waters = new THREE.Group();
 	waters.add(water);
 	const pondMats = data.ponds.map((p, k) => {
-		const mesh = sheet(pondTris[k], lakeMat(p.level * UP, null), () => false);
+		// (the survey stops at these waters' surface: they are given some depth, so they do not read as shallows)
+		const top = p.level * UP;
+		const mesh = sheet(pondTris[k], lakeMat(top, null), (g, i) => (g.h[i] < top + 0.02 ? top - 0.8 : g.h[i]));
 		mesh.material.uniforms.uPool.value = p.level * UP;
 		waters.add(mesh);
 		return mesh.material;

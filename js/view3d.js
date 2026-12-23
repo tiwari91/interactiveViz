@@ -556,7 +556,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		const sitePlace = (b) => {
 			const s = site.basin;
 			if (b.r.id === site.id) {
-				const [ x, z ] = s.toWorld(9, 0);
+				const [ x, z ] = s.toWorld(4.5, 0);
 				return [ x, s.P * vScale + 1, z ];
 			}
 			const [ ox, oz ] = s.damPoint;

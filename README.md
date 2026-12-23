@@ -65,6 +65,35 @@ The original 2016 page is kept, unchanged apart from data paths, in [`legacy/`](
 - Bugs fixed from 2016: swapped width/height that clipped the map, random stream shapes that changed on every
   redraw, Clear Lake listed twice, one link row with the wrong station name, and the date label showing an array.
 
+### Surveyed land round Shasta and Folsom (a trial)
+
+Opening Shasta or Folsom in 3D swaps the state map for the real country round that dam: surveyed hills, the real lake
+outline, the dam in its valley and the river below it, all at **one true scale, with no vertical exaggeration**. Zoom
+out and the state map comes back. The other lakes keep the state map's drawing. The land files load only when one of the
+two dams is opened (about 0.45 MB for Shasta, 0.3 MB for Folsom). If they fail to load, the state map's own lake stays.
+
+- **Heights**: U.S. Geological Survey, 3D Elevation Program (3DEP), public domain, about 23-30 m between points at Shasta
+  and 14-18 m at Folsom. Between the points the ground gets small made-up lumps (a few metres).
+- **Lake outlines and islands**: USGS National Hydrography Dataset, public domain. The river's course is read off the heights.
+- **The lake bottoms are estimated.** A height survey shows the water surface, not the bed: nothing is measured below
+  311.6 m at Shasta or 121.0 m at Folsom (the water levels on the survey days). Below that the bed's shape is carried on from
+  the slope of the shores, and its depth is set so that the lake covers about the area CDEC's readings imply. The estimated Shasta basin holds about 11% less than the real one, partly
+  because the ends of some arms lie outside the square; Folsom's agrees within about 2%.
+- **Water level**: the month's storage is turned into a level with CDEC's own pairs of level (sensor 6) and storage
+  (sensor 15), 2011-2026 (`tools/land/level-storage.json`). So a dry month shows the real width of bare shore, as far as
+  the bed is measured.
+- **Made by hand or by rule**: the dam is this page's model at its true size. The survey shows the dam as a bank of earth,
+  so that bank is cut away and the valley under it is a guess. River width is fixed, because Keswick and Nimbus dams
+  downstream hold it nearly level. Woods follow slope, height, side of the hill, gullies and distance from water. They are
+  not a map of real trees. Towns, roads and the wing dams' stonework are not drawn.
+- **Trees** (`js/three/siteTrees.js`): ponderosa-type pine, grey pine, oak and brush, all made in code for this page. Near
+  the camera they are models. Further off each is a picture of its own model from the side, from half above or from above.
+- **Skyline** beyond the surveyed square: the same NOAA ETOPO1 heights as the state map, also at true scale.
+
+Code: `js/three/site.js` (the scene), `js/three/siteLand.js` (heights and the dam's valley), `js/three/siteTrees.js`.
+Rebuild the files with `python3 tools/land/build_land.py [folder with the USGS downloads]` (needs numpy and Pillow). It
+places the data by the position tags inside the GeoTIFFs, because the USGS service returns a wider box than the one asked for.
+
 ### River bed photos
 
 The stones under the rivers (High quality) are two photo textures from [Poly Haven](https://polyhaven.com), shrunk to
@@ -237,7 +266,8 @@ Refresh the data:
   commits nothing in a month when CDEC had nothing new.
 
 Dam types for the largest reservoirs follow the real structures; the rest are a reasonable guess by size and
-setting. Lake outlines are generated, not surveyed, and so are the canyons round the dams.
+setting. On the state map lake outlines are generated, not surveyed, and so are the canyons round the
+dams. Shasta and Folsom, once opened, are the exception (see above).
 
 Rock, rockfill and concrete textures in `assets/textures/` (loaded on High quality only) are from
 [Poly Haven](https://polyhaven.com), licence [CC0](https://polyhaven.com/license): `rock_face_03` (`cliff*.jpg`),
@@ -255,7 +285,8 @@ saves screenshots to `tests/screenshots/`.
 CHROME_BIN=/path/to/chrome-headless-shell node tests/check.mjs
 # PLAYWRIGHT_FROM=/path/to/package.json selects which install of playwright to load
 # ONLY=zoom (or layers, drought, years) runs one group of checks, in a couple of minutes
-# SECTION=base (or 2d, 3d-a, 3d-b, motion, ux, phone) runs one part; ux covers the state view, label overlaps and Then / Now
+# SECTION=base (or 2d, 3d-a, 3d-b, motion, ux, land, phone) runs one part; ux covers the state view, label overlaps and
+# Then / Now, land the surveyed country round Shasta and Folsom
 ```
 
 On a Mac the checks draw with the GPU through Metal, so the full run takes about 8 minutes; elsewhere they use

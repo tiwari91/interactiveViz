@@ -3,7 +3,7 @@
 //   PLAYWRIGHT_FROM (or PW_REQUIRE)=/path/to/package.json picks the playwright install.
 //   CHROME_ARGS replaces the default GL flags (Metal on a Mac, SwiftShader elsewhere).
 //   ONLY=zoom | layers | drought | firstvisit | years runs one group of checks.
-//   SECTION=base,2d,3d-a,3d-b,motion,ux,phone runs only those parts; node tests/run.mjs runs all parts side by side.
+//   SECTION=base,2d,3d-a,3d-b,motion,ux,land,phone runs only those parts; node tests/run.mjs runs all parts side by side.
 //   SHOTS=all also saves the screenshot gallery (close-ups and dam angles), which no check reads.
 // Serves the repo on a free port, runs the checks, saves screenshots to tests/screenshots/.
 // Every expected count comes from the data files, never a hard-coded number.
@@ -33,7 +33,7 @@ function serve() {
 	return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-// SECTION=base,2d,3d-a,3d-b,motion,ux,phone runs only those parts (tests/run.mjs runs them side by side).
+// SECTION=base,2d,3d-a,3d-b,motion,ux,land,phone runs only those parts (tests/run.mjs runs them side by side).
 const SECTIONS = process.env.SECTION ? process.env.SECTION.split(",") : null;
 const want = (s) => !SECTIONS || SECTIONS.includes(s);
 const ALL_SHOTS = process.env.SHOTS === "all";
@@ -1065,6 +1065,155 @@ async function thenNowChecks(browser, base) {
 		check("Then / Now: the welcome card points to it with the latest month's figure", t.includes("Press Now") && t.includes(s0.want[1][1]), t.match(/Press.*/)?.[0]);
 		await c.close();
 	}
+}
+
+// The surveyed land round Shasta and Folsom (js/three/site.js).
+async function landChecks(browser, base) {
+	const files = Object.fromEntries([ "SHA", "FOL" ].map((id) => [ id, JSON.parse(fs.readFileSync(path.join(ROOT, "data", "land", `${id}.json`), "utf8")) ]));
+	const size = [ "SHA", "FOL" ].flatMap((id) => [ `${id}.json`, `${id}.bin.gz` ]).reduce((a, f) => a + fs.statSync(path.join(ROOT, "data", "land", f)).size, 0);
+	check("Real land: both dams' files together stay under 1.5 MB", size < 1.5e6, `${(size / 1024).toFixed(0)} KB`);
+	const debug = (page, fn, arg) => page.evaluate(`(${fn})(window.droughtViz.views["3d"].debug(), ${JSON.stringify(arg ?? null)})`);
+	const ready = async (page, id) => {
+		await page.waitForFunction((x) => {
+			const s = window.droughtViz.views["3d"].debug();
+			return x ? s.site()?.id === x : !s.site();
+		}, id, { timeout: 60000, polling: 200 });
+		await page.waitForTimeout(2200);
+	};
+	for (const quality of [ "high", "low" ]) {
+		const { ctx, page, errors } = await openPage(browser, base, { query: `?month=2014-09&quality=${quality}` });
+		const asked = [];
+		page.on("request", (r) => /data\/land\//.test(r.url()) && asked.push(r.url().split("/").pop()));
+		const early = await page.evaluate(() => performance.getEntriesByType("resource").filter((e) => /data\/land\//.test(e.name)).length);
+		if (quality === "high") {
+			await setState(page, { selected: "ORO" });
+			await page.waitForTimeout(2500);
+			check("Real land: not loaded with the page nor for another dam, which keeps the state map", early === 0 && asked.length === 0 && await debug(page, "(c) => !c.site()"), `${early} at start, ${asked.length} for Oroville`);
+		}
+		for (const id of [ "SHA", "FOL" ]) {
+			const f = files[id];
+			await setState(page, { selected: id });
+			await ready(page, id);
+			// The lake as drawn against the surveyed outline: the same points must be lake in both.
+			const r = await debug(page, `(c, f) => {
+				const s = c.site();
+				const [ L, b ] = [ s.land, s.basin ];
+				const rings = f.outline.map(({ hole, d }) => {
+					let [ x, y ] = [ 0, 0 ];
+					const pts = [];
+					for (let i = 0; i < d.length; i += 2) pts.push([ (x += d[i]) * f.outlineUnit, (y += d[i + 1]) * f.outlineUnit ]);
+					return { hole, pts };
+				});
+				const within = (pts, e, n) => {
+					let odd = false;
+					for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) if ((pts[i][1] > n) !== (pts[j][1] > n) && e < (pts[j][0] - pts[i][0]) * (n - pts[i][1]) / (pts[j][1] - pts[i][1]) + pts[i][0]) odd = !odd;
+					return odd;
+				};
+				let [ both, either, wet, clear, wrong ] = [ 0, 0, 0, 0, 0 ];
+				const step = 150;
+				for (let e = L.box[0]; e < L.box[2]; e += step) {
+					for (let n = L.box[1]; n < L.box[3]; n += step) {
+						const lakeAt = (a, c) => rings.some((q) => !q.hole && within(q.pts, a, c)) && !rings.some((q) => q.hole && within(q.pts, a, c));
+						const real = lakeAt(e, n);
+						const drawn = L.inLake(...L.toXZ(e, n));
+						both += real && drawn;
+						either += real || drawn;
+						// (Points within one step of the ground's own grid, 90 m at its coarsest, may fall either side.)
+						if ([ [ 90, 0 ], [ -90, 0 ], [ 0, 90 ], [ 0, -90 ] ].every(([ a, c ]) => lakeAt(e + a, n + c) === real)) {
+							clear += real;
+							wrong += real !== drawn;
+						}
+						wet += drawn && s.groundY(...L.toXZ(e, n)) < s.state.level;
+					}
+				}
+				// The dam: ground reaches up to its ends, lies under its foot, and its crest stands over the full lake.
+				const { halfWidth: hw, crest } = b.dam;
+				const ends = [ -1, 1 ].map((k) => (s.groundY(...b.toWorld(0, k * (hw + 0.06))) - crest) / f.UP);
+				let gap = -99;
+				let low = 99;
+				for (let k = -9; k <= 9; k++) {
+					const v = hw * 0.98 * k / 10;
+					const frac = 1 - Math.abs(k) / 10;
+					gap = Math.max(gap, s.groundY(...b.toWorld(b.damU(v) - 0.03, v)) - crest);
+					low = Math.min(low, s.groundY(...b.toWorld(-0.2, v)) - b.floorAt(0));
+				}
+				const pad = b.toWorld(-(b.pad.d0 + b.pad.d1) / 2, b.pad.v((b.pad.d0 + b.pad.d1) / 2));
+				const trees = s.trees.list();
+				const inWater = trees.filter(([ x, y, z ]) => L.inLake(x, z) && y < b.P).length;
+				const onWall = trees.filter(([ x, , z ]) => { const [ u, v ] = b.toLocal(x, z); return Math.abs(v) < hw && u > -b.run * 0.6 && u < b.damU(v); }).length;
+				const slope = trees.reduce((a, [ x, y, z ]) => Math.max(a, Math.abs(y - s.groundY(x, z))), 0);
+				return {
+					match: both / either, clear, wrong, km2: wet * step * step / 1e6, level: s.state.level, pool: b.P, ends, gap, low, pad: (s.groundY(...pad) - b.pad.y) / f.UP,
+					trees: trees.length, kinds: [ ...new Set(trees.map((t) => t[3])) ].length, inWater, onWall, slope: slope / f.UP, vScale: c.vScale(), mapShown: c.land?.visible,
+				};
+			}`, { outline: f.outline, outlineUnit: f.outlineUnit, UP: 0.008 / 0.42 });
+			const who = `${f.name}, ${quality}`;
+			check(`Real land (${who}): the full lake drawn has the surveyed outline`, r.match > 0.9 && r.clear > 500 && r.wrong / r.clear < 0.01, `${(r.match * 100).toFixed(1)}% the same; away from the shoreline ${r.wrong} of ${r.clear} points differ`);
+			check(`Real land (${who}): the dam stands in its valley, ground meeting its ends and none over its crest`, r.ends.every((m) => m > -8 && m < 40) && r.gap < 0.02 && r.low < 0.1 && Math.abs(r.pad) < 3, `ends ${r.ends.map((m) => m.toFixed(1))} m from the crest, powerhouse ground ${r.pad.toFixed(1)} m off`);
+			check(`Real land (${who}): September 2014's low lake stands below full, with bare shore`, r.level < r.pool && r.km2 < f.areaKm2 * 0.75 && r.km2 > f.areaKm2 * 0.3, `${r.km2.toFixed(1)} of ${f.areaKm2} km2`);
+			check(`Real land (${who}): trees of every kind stand on the ground, none in the lake or on the dam`, r.trees > 3000 && r.kinds >= 3 && r.inWater === 0 && r.onWall === 0 && r.slope < 3, `${r.trees} trees, ${r.kinds} kinds, ${r.inWater} in the lake, ${r.onWall} on the dam`);
+			check(`Real land (${who}): the detail card names the source and that the lake bottom is estimated`, /U\.?S\.? Geological Survey/.test(await page.locator(".detail-note").innerText()) && /estimated/.test(await page.locator(".detail-note").innerText()) && /true scale/i.test(await page.locator(".detail-note").innerText()));
+			const spread = await page.evaluate(async () => {
+				const src = window.droughtViz.views["3d"].debug().sc.renderer.domElement;
+				await new Promise((q) => requestAnimationFrame(q));
+				const d = window.droughtViz.views["3d"].debug();
+				d.sc.renderer.render(d.sc.scene, d.sc.camera);
+				const cv = document.createElement("canvas");
+				[ cv.width, cv.height ] = [ 64, 48 ];
+				const g = cv.getContext("2d");
+				g.drawImage(src, 0, 0, 64, 48);
+				const p = g.getImageData(0, 0, 64, 48).data;
+				return new Set(Array.from({ length: 64 * 48 }, (_, i) => (p[i * 4] >> 4) * 256 + (p[i * 4 + 1] >> 4) * 16 + (p[i * 4 + 2] >> 4))).size;
+			});
+			check(`Real land (${who}): the picture is drawn`, spread > 40, `${spread} colours`);
+			if (quality === "high") await page.locator(".stage").screenshot({ path: path.join(SHOTS, `3d-land-${id}.png`) });
+			// A wet month: the water rises over the bare shore, never over the dam.
+			await setState(page, { dateIndex: await monthIndex(page, "2017-04") });
+			await page.waitForTimeout(3000);
+			const up = await debug(page, "(c) => ({ level: c.site().state.level, crest: c.site().basin.dam.crest })");
+			check(`Real land (${who}): April 2017's water stands higher, below the crest`, up.level > r.level + 0.1 && up.level < up.crest, `${((up.level - r.level) * 0.42 / 0.008).toFixed(1)} m higher`);
+			await setState(page, { dateIndex: await monthIndex(page, "2014-09") });
+		}
+		check(`Real land (${quality}): each file is fetched once`, asked.length === new Set(asked).size && asked.length === 4, asked.join(", "));
+		if (quality === "high") {
+			// Zooming out by hand gives the state map back, zooming in again the land; so do Reset view and another dam.
+			await setState(page, { selected: "SHA" });
+			await ready(page, "SHA");
+			const box = await page.locator("#view-3d canvas").first().boundingBox();
+			await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.55);
+			const roll = async (dy, until) => {
+				for (let k = 0; k < 60 && await debug(page, "(c) => Boolean(c.site())") !== until; k++) {
+					await page.mouse.wheel(0, dy);
+					await page.waitForTimeout(120);
+				}
+				return await debug(page, "(c) => Boolean(c.site())") === until;
+			};
+			const out = await roll(240, false);
+			const back = await roll(-240, true);
+			check("Real land: zooming out returns to the state map and zooming in to the land", out && back, `out ${out}, in ${back}`);
+			await page.locator("#reset-view").click();
+			await ready(page, null);
+			const home = await debug(page, "(c) => ({ d: c.pose().dist, v: c.vScale() })");
+			check("Real land: Reset view goes back to the whole state", home.d > 300 && home.v > 0.9, `distance ${home.d.toFixed(0)}`);
+			await setState(page, { selected: "FOL" });
+			await ready(page, "FOL");
+			await setState(page, { selected: "ORO" });
+			await ready(page, null);
+			await page.waitForTimeout(1500);
+			const oro = await debug(page, "(c) => { const p = c.pose(); const b = c.basins.byId.get('ORO'); return Math.hypot(p.target[0] - b.damPoint[0], p.target[2] - b.damPoint[1]); }");
+			check("Real land: choosing another dam from it flies there on the state map", oro < 6, `${oro.toFixed(1)} units off`);
+		}
+		check(`Real land (${quality}): zero console errors`, errors.length === 0, errors.slice(0, 2).join(" | "));
+		await ctx.close();
+	}
+	// Without the files the dam still opens, on the state map.
+	const { ctx, page } = await openPage(browser, base, { query: "?month=2014-09" });
+	await page.route("**/data/land/**", (r) => r.abort());
+	await setState(page, { selected: "SHA" });
+	await page.waitForTimeout(6000);
+	const lost = await debug(page, "(c) => { const p = c.pose(); const b = c.basins.byId.get('SHA'); return { site: Boolean(c.site()), state: c.siteState('SHA'), d: p.dist, off: Math.hypot(p.target[0] - b.damPoint[0], p.target[2] - b.damPoint[1]) }; }");
+	check("Real land: if its files fail, the dam opens on the state map as before", !lost.site && lost.state === "failed" && lost.d < 30 && lost.off < 6, JSON.stringify(lost));
+	await ctx.close();
 }
 
 const MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -2415,6 +2564,7 @@ async function main() {
 			await labelChecks(browser, base);
 			await thenNowChecks(browser, base);
 		}
+		if (want("land")) await landChecks(browser, base);
 		if (want("phone")) {
 		// ---------- iPhone 12 ----------
 		for (const scheme of [ "light", "dark" ]) {

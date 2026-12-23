@@ -1,5 +1,5 @@
 // Runs the end-to-end checks fast with GPU-aware scheduling, one shared HTTP server, and one shared Chrome:
-//   - Heavy 3D parts (3d-b, 3d-a, ux) run one at a time on a dedicated GPU lane so they never fight over the GPU.
+//   - Heavy 3D parts (3d-b, 3d-a, ux, land) run one at a time on a dedicated GPU lane so they never fight over the GPU.
 //   - Lighter parts (base, phone, 2d, motion) run in parallel alongside the GPU lane (default 2 light workers).
 //   - JOBS=1 runs everything strictly one at a time; SHARED=0 gives each part its own Chrome and HTTP server.
 //   - node tests/run.mjs 3d-a phone      runs only the named parts.
@@ -20,8 +20,8 @@ const MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 const CHROME_EXEC = process.env.CHROME_BIN || (process.platform === "darwin" && fs.existsSync(MAC_CHROME) ? MAC_CHROME : undefined);
 const CHROME_ARGS = [ ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(/\s+/) : process.platform === "darwin" ? [ "--use-gl=angle", "--use-angle=metal" ] : [ "--use-angle=swiftshader", "--enable-unsafe-swiftshader" ]), "--ignore-gpu-blocklist", "--autoplay-policy=user-gesture-required" ];
 
-const ALL = [ "3d-b", "3d-a", "base", "phone", "2d", "motion", "ux" ];
-const GPU_PARTS = new Set([ "3d-b", "3d-a", "ux" ]);
+const ALL = [ "3d-b", "3d-a", "base", "phone", "2d", "motion", "ux", "land" ];
+const GPU_PARTS = new Set([ "3d-b", "3d-a", "ux", "land" ]);
 const parts = process.argv.slice(2).length ? process.argv.slice(2) : ALL;
 const serial = Number(process.env.JOBS) === 1;
 const lightWorkers = serial ? 1 : Math.max(1, Number(process.env.LIGHT_JOBS) || 2);

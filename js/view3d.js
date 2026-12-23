@@ -578,8 +578,6 @@ export function createView3D(container, data, store, tooltip, audio) {
 		const veil = document.createElement("canvas");
 		veil.className = "land-veil";
 		veil.setAttribute("aria-hidden", "true");
-		veil.hidden = true;
-		container.appendChild(veil);
 		function veilNow() {
 			if (reducedMotion.matches) return;
 			sc.renderer.render(sc.scene, sc.camera);
@@ -588,8 +586,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 			veil.height = src.height / 2;
 			veil.getContext("2d").drawImage(src, 0, 0, veil.width, veil.height);
 			veil.getAnimations?.().forEach((a) => a.cancel());
-			veil.hidden = false;
-			veil.animate([ { opacity: 1 }, { opacity: 0 } ], { duration: 480, easing: "ease-out" }).onfinish = () => (veil.hidden = true);
+			container.appendChild(veil);
+			veil.animate([ { opacity: 1 }, { opacity: 0 } ], { duration: 480, easing: "ease-out" }).onfinish = () => veil.remove();
 		}
 		// Moves the camera (and a zoom under way) from the map's frame to the land's (into) or back.
 		function moveFrame(s, into) {

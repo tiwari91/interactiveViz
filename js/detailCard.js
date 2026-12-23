@@ -7,6 +7,9 @@ import { createDamScene } from "./damScene.js";
 import { exportReservoirCSV } from "./research.js";
 
 const d3 = window.d3;
+// The two dams that 3D shows on surveyed land.
+const landNote = (m) => `In 3D: land and lake outline from the U.S. Geological Survey (3DEP, NHD), at true scale with no vertical exaggeration. The lake bottom below ${m} m is estimated; trees are placed by rule.`;
+const LAND_NOTE = { SHA: landNote(312), FOL: landNote(121) };
 
 export function createDetailCard(stage, data, store, sound) {
 	const el = document.createElement("section");
@@ -134,6 +137,8 @@ export function createDetailCard(stage, data, store, sound) {
 		}
 		if (r.capacity !== r.capacity2016) notes.push(`Capacity from ${r.capacitySource}.`);
 		if (r.note && !r.floodControl) notes.push(r.note);
+		// (js/three/site.js)
+		if (LAND_NOTE[r.id]) notes.push(LAND_NOTE[r.id]);
 		el.querySelector(".detail-note").textContent = notes.join(" ");
 		drawSpark(r, dateIndex);
 		renderSound({ selected, dateIndex });

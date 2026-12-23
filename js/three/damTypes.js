@@ -37,11 +37,12 @@ export const isConcrete = (type) => type === "arch" || type === "gravity" || typ
 // width follows from its drawn height. Others use the usual proportion for their type.
 //   spill: "crest" (overflow or gated bays in the wall itself), "chute" (gated headworks and a chute
 //   round one end of the dam) or "glory" (morning-glory intake in the lake, tunnel to the toe).
-//   side: which side the chute runs, +1 the left bank looking downstream, -1 the right bank.
+//   side: which side the chute runs, +1 the left bank looking downstream, -1 the right bank;
+//   bank: the same for the powerhouse (else it stands across from the chute).
 const SPEC = {
-	SHA: { ratio: 5.75, spill: "crest", gates: 3, drum: true, penstocks: 5, towers: 2 },
+	SHA: { ratio: 5.75, bank: -1, spill: "crest", gates: 3, drum: true, penstocks: 5, towers: 2 },
 	ORO: { ratio: 9, spill: "chute", side: -1, gates: 8 },
-	FOL: { ratio: 4.6, spill: "crest", gates: 8, penstocks: 3 },
+	FOL: { ratio: 4.6, bank: -1, spill: "crest", gates: 8, penstocks: 3 },
 	PNF: { ratio: 4.3, spill: "crest", gates: 6, penstocks: 3 },
 	MIL: { ratio: 9, spill: "crest", gates: 3, drum: true },
 	BUL: { ratio: 3.5, spill: "chute", side: 1, gates: 3, penstocks: 1, slim: true },

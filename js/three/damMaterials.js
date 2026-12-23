@@ -99,19 +99,19 @@ const FRAG_COLOR = `#include <color_fragment>
 		vec3 photo = mix(vec3(1.0), detailOf(u_concrete, vec2(along * 0.62, -down * 0.5)) * 0.65 + detailOf(u_concrete, vec2(along * 2.9 + 0.3, -down * 2.6)) * 0.35, uTex);
 		k *= mix(1.0, clamp(dot(photo, vec3(0.333)), 0.45, 1.5), 0.62);
 		c *= mix(vec3(1.0), clamp(photo / max(dot(photo, vec3(0.333)), 0.2), 0.8, 1.2), 0.7);
-		gDamBump += dot(photo, vec3(0.333)) * 0.008;
+		gDamBump += dot(photo, vec3(0.333)) * 0.0022;
 		#endif
-		k *= 1.0 - 0.16 * lift - 0.2 * joint;
+		k *= 1.0 - 0.11 * lift - 0.17 * joint;
 		k = mix(k, k * 0.45, streak * 0.9 * (1.0 - lake));
 		// Broad weathering: the upper face washed pale, the lower face darkened by years of seepage.
 		k *= mix(1.0, 0.74, smoothstep(0.25, 0.8, dn(vec2(along * 1.3 + 3.0, down * 0.9)) * 0.7 + 0.35 * min(down, 1.2)) * (1.0 - lake));
 		c *= k;
 		c = mix(c, vec3(0.62, 0.6, 0.55), lime * 0.35 * (1.0 - lake));
-		c *= 1.0 + edge;
+		c *= (1.0 + edge) * (1.0 - 0.3 * uNight);
 		// Damp, algae-dark foot where the wall meets rock and tailwater.
 		float foot = 1.0 - smoothstep(0.0, 0.12 + 0.12 * dn(vec2(along * 6.0, 2.0)), above);
 		c *= mix(vec3(1.0), vec3(0.46, 0.46, 0.42), foot * (1.0 - lake));
-		gDamBump += -lift * 0.0028 - joint * 0.004 + blotch * 0.004;
+		gDamBump += -lift * 0.0013 - joint * 0.002 + blotch * 0.0015;
 		gRough = 0.86 - 0.25 * foot;
 	} else if (vMat < 1.5 || vMat > 6.5) {
 		// Dumped rock: riprap on lake faces, coarser graded rock on a rockfill dam.
@@ -179,7 +179,9 @@ const FRAG_COLOR = `#include <color_fragment>
 		float full = smoothstep(-0.02, 0.05, down - 0.12);
 		float damp = 1.0 - smoothstep(0.01, 0.07 + 0.05 * dn(vec2(along * 9.0, 3.0)), vOver);
 		float rings = 0.94 + 0.1 * dn(vec2(along * 0.7, down * 42.0));
-		c = mix(c, mix(c, vec3(0.66, 0.63, 0.56), 0.6) * rings, full);
+		// Above that line the face has only weathered; along it runs a thin dark scum mark.
+		c = mix(c * 0.8, mix(c, vec3(0.74, 0.71, 0.63), 0.72) * rings, full);
+		c *= 1.0 - 0.35 * full * (1.0 - smoothstep(0.02, 0.07, down - 0.12));
 		c *= mix(vec3(1.0), vec3(0.42, 0.42, 0.38), damp);
 	}
 	diffuseColor.rgb = c;
@@ -207,7 +209,9 @@ export function damMaterial(THREE, photo, { quality, night }) {
 			.replace("#include <color_fragment>", FRAG_COLOR)
 			.replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\n	roughnessFactor = gRough;")
 			.replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
-	if (vMat > 4.5 && vMat < 5.5) totalEmissiveRadiance += uNight * vec3(1.0, 0.68, 0.32) * step(0.45, dh(floor(vInfo.xy / vec2(0.11, 0.06)) + 5.0)) * 0.9;`)
+	if (vMat > 4.5 && vMat < 5.5) totalEmissiveRadiance += uNight * vec3(1.0, 0.68, 0.32) * (0.35 + 0.65 * step(0.35, dh(floor(vInfo.xy / vec2(0.11, 0.06)) + 5.0))) * 2.4;
+	// Lamplight on the crest and the top of the face.
+	if (vMat < 0.5) totalEmissiveRadiance += uNight * diffuseColor.rgb * vec3(1.0, 0.7, 0.38) * exp(-max(vInfo.y, 0.0) * 11.0) * 0.5;`)
 			.replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
 	{
 		vec3 dpx = dFdx(-vViewPosition);

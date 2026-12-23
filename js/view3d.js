@@ -574,19 +574,19 @@ export function createView3D(container, data, store, tooltip, audio) {
 			}
 			return need;
 		}
-		// How far (0..1) a view is one of a dam's face, from within the canyon below it.
+		// How far (0..1) a view is one of a dam's face, from within the canyon below it (or right over it).
 		function inCanyon(p, t) {
 			let k = 0;
 			for (const b of basins.basins) {
 				if (Math.abs(p.x - b.cx) > b.reach || Math.abs(p.z - b.cz) > b.reach) continue;
 				const [ u, v ] = b.toLocal(p.x, p.z);
 				const d = b.u0 - u;
-				if (d < 0.3 || d > 24) continue;
+				if (d < -4 || d > 24) continue;
 				const [ tu, tv ] = b.toLocal(t.x, t.z);
 				const hw = b.dam.halfWidth;
 				const at = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(tu - b.u0) - b.run, (Math.abs(tv) - hw) * 1.2), 0.6, 1.6);
 				const inside = 1 - THREE.MathUtils.smoothstep(Math.abs(v - b.midAt(Math.min(d, b.canyon))), hw * 0.75, hw * 1.35 + 0.5);
-				k = Math.max(k, at * inside);
+				k = Math.max(k, at * inside * THREE.MathUtils.smoothstep(d, -4, -2));
 			}
 			return k;
 		}

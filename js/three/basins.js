@@ -5,10 +5,13 @@
 import { fbm, hash2 } from "./world.js";
 import { bulgeOf, isConcrete, damTypeOf, specOf, structureOf } from "./damTypes.js";
 
-const LAKE_DIRECTION = { ISB: [ 0.05, 0.04 ], COY: [ 0.02, 0.03 ], WSN: [ 0.05, 0.03 ] };
+const LAKE_DIRECTION = { ISB: [ 0.05, 0.04 ], COY: [ 0.02, 0.03 ], WSN: [ 0.05, 0.03 ], FOL: [ 0.05, 0.04 ], NML: [ 0.02, 0.06 ] };
 // Where the canyon below a dam ends (length, sideways), for the few whose best-looking end by the
 // search in makeBasin leaves the river in a hollow a little further on.
-const CANYON_END = { COY: [ 12, 3 ], CLE: [ 8, 3 ], SHA: [ 12, 2 ], BLB: [ 12, -4 ], SLS: [ 12, -2 ] };
+const CANYON_END = {
+	SHA: [ 12, 2 ], CLE: [ 8, 3 ], DNP: [ 12, 1 ], ALM: [ 12, 1 ], MIL: [ 12, -2 ], UNV: [ 12, 0 ], CHV: [ 12, -1 ],
+	INV: [ 10.5, 3 ], TRM: [ 9, 0 ], BLB: [ 12, -4 ], SLS: [ 12, 2 ], COY: [ 12, 3 ],
+};
 const DAM_U = 0.82; // dam sits this many half-lengths downstream of the lake centre
 // The vertical scale of the close view (view3d.js) the dams are proportioned for: at that scale a
 // dam's drawn length over its height matches the real one's.
@@ -251,7 +254,11 @@ function makeBasin(r, maxCap, world) {
 	}
 	if (CANYON_END[r.id]) [ CANYON_L, vEnd ] = CANYON_END[r.id];
 	const floorEnd = Math.max(0.3, ground(u0 - CANYON_L, vEnd) - 0.12);
-	const vMid = (d) => vEnd * smooth((d - 2.5) / (CANYON_L - 3.5));
+	// (it swings off from the dam's foot, as the river does)
+	const vMid = (d) => {
+		const t = Math.min(1, Math.max(0, (d - run) / (CANYON_L - run)));
+		return vEnd * (0.8 * t + 0.2 * smooth(t));
+	};
 
 	// The elevation grid (cells of about 1.8 km) is far too coarse for the gorge a dam stands in, so a
 	// real dam would show as a low bank. The lake is lifted, as far as the ground at its head allows
@@ -300,7 +307,7 @@ function makeBasin(r, maxCap, world) {
 	const run = ({ arch: 0.26, earthfill: 2.15, rockfill: 1.55 }[type] ?? 0.8) * tallClose + 0.1;
 	const floorAt = (d) => canyonTop + (floorEnd - canyonTop) * Math.min(1, Math.max(0, (d - run) / (CANYON_L - run)));
 	// Level ground on one bank at the foot of the dam for the powerhouse and its yard.
-	const bank = spec.spill === "chute" ? -spec.side : 1;
+	const bank = spec.spill === "chute" ? -spec.side : spec.bank ?? (vEnd > 0 ? -1 : 1);
 	const pad = { d0: run + 0.06, d1: run + 1.15, w: 0.46, side: bank };
 	pad.y = floorAt(pad.d1) + 0.26;
 	pad.v = (d) => vMid(d) + bank * (FLOOR + 0.02 + pad.w / 2);
@@ -486,6 +493,7 @@ function makeBasin(r, maxCap, world) {
 		claim,
 		spec,
 		spill,
+		chuteAt,
 		pad,
 		run,
 		floorAt,

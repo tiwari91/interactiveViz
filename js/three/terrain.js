@@ -680,6 +680,11 @@ function patchGrid(bs, basins, world, res, detail) {
 		if (Number.isNaN(ys[k])) {
 			const [ x, z ] = bs.toWorld(us[i], vs[j]);
 			ys[k] = basins.surfaceAt(x, z)?.h ?? world.groundY(x, z);
+			// The coarse patch's cells are wider than a spillway chute: keep them under its floor.
+			if (!near && bs.spill && us[i] < bs.u0 + 0.3 && us[i] > bs.u0 - bs.canyon) {
+				const [ d, floor ] = bs.chuteAt(us[i], vs[j]);
+				if (d < bs.spill.width + 0.55) ys[k] = Math.min(ys[k], floor - 0.32);
+			}
 		}
 		return ys[k];
 	};

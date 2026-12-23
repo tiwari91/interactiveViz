@@ -55,7 +55,7 @@ function colours(THREE) {
 	const c = (hex) => new THREE.Color(hex);
 	return {
 		concrete: c(0xb4b0a6), pale: c(0xc4c0b6), old: c(0x98948a), chute: c(0xb8b4aa),
-		road: c(0x4c4c4a), gravel: c(0x9c8f7a), riprap: c(0x8f877a), rock: c(0x948d82), soil: c(0x8d7d63),
+		road: c(0x4c4c4a), gravel: c(0x9c8f7a), track: c(0x93866f), riprap: c(0x8f877a), rock: c(0x948d82), soil: c(0x8d7d63),
 		steel: c(0x59636b), gate: c(0x4d4a45), dark: c(0x15181b), rail: c(0xb8bcbd), pipe: c(0x8b9090),
 		house: c(0xc3bbaa), roof: c(0x77756f), window: c(0x2b3a45), white: c(0xe6e6e2), orange: c(0xc9672c),
 		car1: c(0x9a2f2a), car2: c(0xd8d8d4), car3: c(0x33475c),
@@ -710,10 +710,10 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 					const f = lerp(stops[k - 1][0], stops[k][0], t);
 					const s = lerp(stops[k - 1][1], stops[k][1], t);
 					const edge = (df, up) => dat(axisU(s) - faceAt(Math.max(0, f + df / q)) - 0.004, s, crest - (Math.max(0, f + df / q) * q - up) * UP);
-					const row = [ edge(-w * 0.85, 0.01), edge(-w * 0.35, 0.008), edge(w * 0.5, 0.022), edge(w * 0.95, 0.002) ];
+					const row = [ edge(-w * 0.85, 0.01), edge(-w * 0.35, 0.008), edge(w * 0.5, 0.013), edge(w * 0.9, 0.002) ];
 					const a = Math.abs(s - stops[0][1]);
 					if (prev) {
-						for (let j = 0; j < 3; j++) D.quad(prev.row[j], row[j], row[j + 1], prev.row[j + 1], j === 0 ? C.old : C.gravel, MAT.ROAD, [ prev.a, j * w, FAR, 0 ], [ a, j * w, FAR, 0 ], [ a, j * w + w, FAR, 0 ], [ prev.a, j * w + w, FAR, 0 ]);
+						for (let j = 0; j < 3; j++) D.quad(prev.row[j], row[j], row[j + 1], prev.row[j + 1], j === 1 ? C.track : type === "rockfill" ? C.rock : C.soil, j === 1 ? MAT.ROAD : MAT.ROCKFILL, [ prev.a, j * w, FAR, 0 ], [ a, j * w, FAR, 0 ], [ a, j * w + w, FAR, 0 ], [ prev.a, j * w + w, FAR, 0 ]);
 					}
 					prev = { row, a };
 				}
@@ -789,7 +789,7 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 				const [ a, b ] = [ road[i - 1], road[i] ];
 				const I = (k, x) => [ k * 0.09, x, 0.06, 0 ];
 				D.quad(dat(a[0], a[1] - w, y[i - 1]), dat(a[0], a[1] + w, y[i - 1]), dat(b[0], b[1] + w, y[i]), dat(b[0], b[1] - w, y[i]), C.gravel, MAT.ROAD, I(i - 1, 0), I(i - 1, w), I(i, w), I(i, 0));
-				for (const e of [ -w, w ]) D.quad(dat(a[0], a[1] + e, y[i - 1]), dat(b[0], b[1] + e, y[i]), dat(b[0], b[1] + e * 1.7, y[i] - 0.25), dat(a[0], a[1] + e * 1.7, y[i - 1] - 0.25), C.gravel, MAT.ROAD, I(i - 1, 0), I(i, 0), I(i, w), I(i - 1, w));
+				for (const e of [ -w, w ]) D.quad(dat(a[0], a[1] + e, y[i - 1]), dat(b[0], b[1] + e, y[i]), dat(b[0], b[1] + e * 1.7, y[i] - 0.25), dat(a[0], a[1] + e * 1.7, y[i - 1] - 0.25), C.soil, MAT.ROCKFILL, I(i - 1, 0), I(i, 0), I(i, w), I(i - 1, w));
 			}
 		}
 	};

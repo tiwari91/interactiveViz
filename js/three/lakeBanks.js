@@ -35,7 +35,7 @@ const FRAG = `
 	varying float vDown;
 	varying vec3 vN;
 	void main() {
-		if (vAbove < -0.03 || vDown < -0.02) discard;
+		if (vAbove < -0.5 || vDown < -0.02) discard;
 		float dist = length(cameraPosition - vWorld);
 		float near = 1.0 - smoothstep(45.0, 90.0, dist);
 		if (near <= 0.0) discard;

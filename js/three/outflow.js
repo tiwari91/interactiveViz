@@ -122,6 +122,33 @@ function joinRivers(strips, count) {
 		if (!memo.has(k)) memo.set(k, touches(riv[a], riv[b]) && (!touches(riv[b], riv[a]) || a > b));
 		return memo.get(k);
 	};
+	// Signed distance of a point across a river from its centre line, near one of its rows.
+	const acrossOf = (o, j, x, z) => (x - o.centre[j][0]) * o.frames[j][0] + (z - o.centre[j][2]) * o.frames[j][1];
+	// Which side of river b river a comes in from (1 or -1), judged a little way back from where they meet.
+	const sides = new Map();
+	const comesFrom = (a, b) => {
+		const k = a * 1000 + b;
+		if (!sides.has(k)) {
+			const [ A, B ] = [ riv[a], riv[b] ];
+			const nearest = (p) => {
+				let best = [ 0, Infinity ];
+				B.centre.forEach((q, j) => {
+					const d = Math.hypot(q[0] - p[0], q[2] - p[2]);
+					if (d < best[1]) best = [ j, d ];
+				});
+				return best;
+			};
+			const last = A.centre.length - 1;
+			const atEnd = nearest(A.centre[last])[1] < nearest(A.centre[0])[1];
+			let sum = 0;
+			for (let n = 3; n < Math.min(12, last); n++) {
+				const p = A.centre[atEnd ? last - n : n];
+				sum += acrossOf(B, nearest(p)[0], p[0], p[2]);
+			}
+			sides.set(k, sum < 0 ? -1 : 1);
+		}
+		return sides.get(k);
+	};
 	riv.forEach((st, si) => st.centre.forEach((p, i) => {
 		const near = around(p[0], p[2], si);
 		if (!near.length) return;
@@ -133,17 +160,25 @@ function joinRivers(strips, count) {
 			for (let n = 0; n < near.length; n += 2) {
 				const o = riv[near[n]];
 				const j = near[n + 1];
+				// (Two stretches of one river, laid end over end, are not a join.)
+				if (o === st.after || st === o.after) continue;
 				const q = o.centre[j];
 				const [ nx, nz ] = o.frames[j];
 				const along = (x - q[0]) * nz - (z - q[2]) * nx;
 				// Past the other river's own end there is nothing to join.
 				if ((j === 0 || j === o.centre.length - 1) && Math.abs(along) > 0.35) continue;
 				const d = Math.hypot(x - q[0], z - q[2]);
-				if (d < R && (!best || d < best.d)) best = { d, o, oi: near[n], j, across: Math.abs((x - q[0]) * nx + (z - q[2]) * nz) };
+				if (d < R && (!best || d < best.d)) best = { d, o, oi: near[n], j };
 			}
 			if (!best) return;
 			const { o, oi, j } = best;
-			out.set([ best.across / o.halves[j], o.dam + 64 * o.kind + (joinsInto(si, oi) ? 512 : 0) ], (st.start + i * ACROSS.length + ci) * 2);
+			let across = acrossOf(o, j, x, z);
+			const trib = joinsInto(si, oi);
+			// A river that joins gives way for good at the bigger one's middle (below 0 here), and the bigger
+			// one's far bank knows nothing of it.
+			if (trib) across *= comesFrom(si, oi);
+			else if (joinsInto(oi, si) && acrossOf(st, i, x, z) * comesFrom(oi, si) < -0.05) return;
+			out.set([ (trib ? across : Math.abs(across)) / o.halves[j], o.dam + 64 * o.kind + (trib ? 512 : 0) ], (st.start + i * ACROSS.length + ci) * 2);
 		});
 	}));
 	return out;
@@ -864,9 +899,13 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			if (q) {
 				const len = Math.hypot(q[0] - tail[0], q[2] - tail[2]);
 				const steps = Math.max(1, Math.ceil(len / 0.3));
+				// (in a curve that leaves the way the chute points)
+				const lead = Math.min(3.5, len * 0.5);
+				const [ mx, mz ] = [ tail[0] + hx / hl * lead, tail[2] + hz / hl * lead ];
 				for (let k = 1; k <= steps; k++) {
-					const x = tail[0] + (q[0] - tail[0]) * k / steps;
-					const z = tail[2] + (q[2] - tail[2]) * k / steps;
+					const t = k / steps;
+					const x = (1 - t) * (1 - t) * tail[0] + 2 * t * (1 - t) * mx + t * t * q[0];
+					const z = (1 - t) * (1 - t) * tail[2] + 2 * t * (1 - t) * mz + t * t * q[2];
 					line.push([ x, ground(x, z), z ]);
 				}
 			}
@@ -986,13 +1025,35 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		}
 	}
 	// Gap links are straight reaches: let each main stem curve into them.
+	// A main river that starts where an outflow ends is that river, going on: the two are laid over each
+	// other for a few units, so one fades into the other along one course.
+	const LAP = 3.6;
+	for (const r of mainRuns) {
+		const [ x, , z ] = r.seq[0];
+		const ahead = r.seq[Math.min(6, r.seq.length - 1)];
+		let best = null;
+		for (const st of strips) {
+			if (st.kind !== KIND.OUTFLOW || st.length < LAP * 2) continue;
+			const c = st.centre;
+			const e = c[c.length - 1];
+			if (Math.hypot(e[0] - x, e[2] - z) > 0.6) continue;
+			const b = c[c.length - 8];
+			const [ ux, uz, vx, vz ] = [ e[0] - b[0], e[2] - b[2], ahead[0] - x, ahead[2] - z ];
+			const cos = (ux * vx + uz * vz) / ((Math.hypot(ux, uz) * Math.hypot(vx, vz)) || 1);
+			if (cos > 0.5 && (!best || cos > best.cos)) best = { cos, st };
+		}
+		if (!best) continue;
+		const { st } = best;
+		r.after = st;
+		r.seq = [ ...st.centre.filter((_, i) => st.length - st.alongs[i] < LAP && i < st.centre.length - 1), ...r.seq.slice(1) ];
+	}
 	for (const r of mainRuns) r.seq = smoothCourse(r.seq, (x, z) => ground2(x, z) + router.OFFSET, { radius: SMOOTH * 1.5, spacing: 0.5 });
-	for (const { line, di, wide, seq, taper } of mainRuns) {
+	for (const { line, di, wide, seq, taper, after } of mainRuns) {
 		{
 			// The ribbon carries the main stem from close up to the state view (where a cheap line
 			// takes over), so a river below a dam always has the main stem it runs into. Narrower where the ground slopes
 			// steeply across it, so it never bridges a valley side.
-			const st = stripGeometry(seq, out, { dam: di, kind: KIND.MAIN, joins: true, weight: 0 });
+			const st = stripGeometry(seq, out, { dam: di, kind: KIND.MAIN, joins: true, weight: after ? 1 : 0 });
 			const narrow = seq.map((p, i) => {
 				const [ sx, sz ] = st.frames[i];
 				const cross = Math.abs(ground2(p[0] + sx * 1.5, p[2] + sz * 1.5) - ground2(p[0] - sx * 1.5, p[2] - sz * 1.5)) / 3;
@@ -1002,7 +1063,15 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			for (let i = 1; i < seq.length; i++) along.push(along[i - 1] + Math.hypot(seq[i][0] - seq[i - 1][0], seq[i][2] - seq[i - 1][2]));
 			const total = along[along.length - 1];
 			const ends = (i) => (taper[0] ? smooth(0, 6, along[i]) : 1) * (taper[1] ? smooth(0, 6, total - along[i]) : 1);
-			strips.push({ ...st, kind: KIND.MAIN, dam: di, name: line.name, taper, centre: seq, shape: (i) => wide * narrow[i] * (0.04 + 0.96 * ends(i)), sample: drawn });
+			let shape = (i) => wide * narrow[i] * (0.04 + 0.96 * ends(i));
+			if (after) {
+				// As wide as the outflow where it takes over, easing to its own width.
+				const from = after.shape(after.rows - 1, after.length) * widthFor(KIND.OUTFLOW, 1) / widthFor(KIND.MAIN, 1);
+				const own = shape;
+				shape = (i) => from + (own(i) - from) * smooth(LAP, LAP + 9, along[i]);
+				for (let v = after.start; v < after.start + after.rows * ACROSS.length; v++) out.meta[v * 4 + 2] = after.length + 2000;
+			}
+			strips.push({ ...st, kind: KIND.MAIN, dam: di, name: line.name, taper, centre: seq, shape, after, sample: drawn });
 		}
 	}
 

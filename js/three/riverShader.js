@@ -59,13 +59,14 @@ const VERT = `
 		p.y += camD * 0.004 * far;
 		vPos = vec4(aSide, aAlong, aShape.x, aShape.y);
 		vFlow = vec4(rel, stageOf(kind, rel), aShape.z, aBed.y);
-		vEnds = vec4(aMeta.z - aAlong, chute ? aAlong - aMeta.w : -1.0, far, kind);
+		vEnds = vec4(aMeta.z - aAlong, chute ? aAlong - aMeta.w : -1.0 - 4.0 * aMeta.w * step(2.5, kind), far, kind);
 		vSky = vec4(aDir, aBed.zw);
 		vJoin = vec4(9.0, 0.0, 0.0, aBed.x);
 		if (aJoin.y > -0.5) {
 			float trib = step(512.0, aJoin.y);
 			float code = aJoin.y - 512.0 * trib;
 			float ok = floor(code / 64.0 + 0.001);
+			// (A river that joins is told which side of the other it is on: below 0 it is past the middle.)
 			vJoin.xyz = vec3(aJoin.x, stageOf(ok, uRelease[int(code - ok * 64.0 + 0.5)]), trib);
 		}
 		vAbove = position.y - uLevel[k];
@@ -189,10 +190,10 @@ const FRAG = `
 		float bed = z - riffle * 0.22 * full * (0.6 + 0.8 * gN2.b);
 		float depth = bed - (1.0 - full);
 		// Another river's water: where the two meet they share one surface and one bank line.
-		float dOther = 1.0 - pow(vJoin.x / ${EDGE.toFixed(2)}, 2.0) - (1.0 - vJoin.y);
+		float dOther = 1.0 - pow(abs(vJoin.x) / ${EDGE.toFixed(2)}, 2.0) - (1.0 - vJoin.y);
 		float k = 0.22;
 		float blend = clamp(0.5 + 0.5 * (depth - dOther) / k, 0.0, 1.0);
-		if (vJoin.x < 1.6) depth = mix(dOther, depth, blend) + k * blend * (1.0 - blend);
+		if (vJoin.x < 2.5) depth = mix(dOther, depth, blend) + k * blend * (1.0 - blend);
 		depth = mix(depth, 1.0, chute);
 		vec4 grain = texture2D(uNoise, vWorld.xz * 0.9);
 		// The edge of the water follows the stones, and laps in and out a little.
@@ -325,9 +326,9 @@ const FRAG = `
 		margin *= smoothstep(0.0, 0.08, rim);
 		float edge = mix(mix(margin, 1.0, wet), 1.0 - smoothstep(0.97, 1.0, abs(side)), chute);
 		// The river that joins another gives way to the bigger one's current.
-		edge *= 1.0 - vJoin.z * relief * smoothstep(-0.02, 0.3, dOther) * step(vJoin.x, 1.6);
+		edge *= 1.0 - vJoin.z * relief * max(smoothstep(-0.02, 0.3, dOther), smoothstep(0.05, -0.05, vJoin.x));
 		edge = mix(edge, 1.0 - smoothstep(0.55, 0.8, abs(side)), far);
-		float ends = kind < 0.5 ? smoothstep(0.0, 12.0, vEnds.x) : kind < 1.5 ? smoothstep(0.0, 5.0, gAlong) : kind > 2.5 ? smoothstep(0.0, 0.6, gAlong) : 1.0;
+		float ends = kind < 0.5 ? (vEnds.x > 1500.0 ? smoothstep(2000.0, 2001.0, vEnds.x) : smoothstep(0.0, 12.0, vEnds.x)) : kind < 1.5 ? smoothstep(0.0, 5.0, gAlong) : kind > 2.5 ? smoothstep(0.0, vEnds.y < -2.0 ? 2.4 : 0.6, gAlong) : 1.0;
 		float chuteA = max(clamp(rel * 1.5, 0.0, 1.0), runOut * 0.9 * smoothstep(0.0, 0.4, vEnds.y));
 		float a = edge * ends * mainFade * inLake * mix(1.0, chuteA, chute);
 		if (a < 0.004) discard;

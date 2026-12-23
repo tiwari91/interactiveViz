@@ -29,9 +29,13 @@ The original 2016 page is kept, unchanged apart from data paths, in [`legacy/`](
   "bathtub ring" banks, with a thin dark damp band just above this month's waterline. Water colour close up follows
   the depth over the lake's own bed (pale green shallows, dark blue basins). Every dam visibly releases water: an animated tailrace runs from the outlet down the canyon into the
   river, with mist at the base, its width, speed and foam set by the same release value as the dam's sound.
-  A dam sits at each outlet (concrete arch, gravity or gravity-arch walls with gated
-  spillways, or earth/rockfill embankments with abutment chutes, plus a powerhouse), with white water when it
-  releases or spills. Rivers run downhill on the terrain in cut banks with bends and gravel bars, and join where they meet: an inflow into each lake and an outflow below each dam (the water's width still follows the release). Trees grow in groves by the water, on north-facing slopes and in hollows; like the dams they are drawn larger than life so they can be seen, but well below dam size, and they fade out with distance. From the state view the main Central Valley rivers, the Delta's main channels, and the California Aqueduct (with its West and East branches to Pyramid, Castaic and Perris) and Delta-Mendota Canal are drawn as a faint glowing layer from approximate waypoints; it fades out close up. The aqueduct line passes San Luis Reservoir, which is not one of the tracked reservoirs. The 2016 gauge-to-reservoir relationships are data, so they are drawn as dashed arcs (hidden until you hover a reservoir or turn on Gauge links).
+  A dam sits at each outlet, wedged into a rock canyon, with white water when it releases or spills. The largest follow
+  their real structures (`js/three/damTypes.js`): crest length for height, wall or embankment, gates over the crest,
+  a gated chute round one end or a morning-glory intake, and which bank the powerhouse stands on. The elevation grid is
+  too coarse for the gorges real dams stand in, so the lakes are raised a little and hills and a canyon are carved round
+  each dam (`js/three/basins.js`); close up, heights are drawn about 2.9x so a dam's proportions match the real one.
+  On High quality the ground near the closest dam is a finer mesh with photo textures, and rails, lamps, hoists, yards
+  and roads are built for a dam when the camera comes near (`dams.update`). Rivers run downhill on the terrain in cut banks with bends and gravel bars, and join where they meet: an inflow into each lake and an outflow below each dam (the water's width still follows the release). Trees grow in groves by the water, on north-facing slopes and in hollows; like the dams they are drawn larger than life so they can be seen, but well below dam size, and they fade out with distance. From the state view the main Central Valley rivers, the Delta's main channels, and the California Aqueduct (with its West and East branches to Pyramid, Castaic and Perris) and Delta-Mendota Canal are drawn as a faint glowing layer from approximate waypoints; it fades out close up. The aqueduct line passes San Luis Reservoir, which is not one of the tracked reservoirs. The 2016 gauge-to-reservoir relationships are data, so they are drawn as dashed arcs (hidden until you hover a reservoir or turn on Gauge links).
   The drought front (sand wash round lakes far below average, teal wash round refilling ones) is a map mark for the wide views: it fades out as you fly in to a lake, so the land there shows its own colours. Land outside California is muted and darker.
   Animated lakes and ocean, sky with Day / Golden hour / Night, fly-to on click with a detail card and
   sparkline, labels that give way with distance (the text keeps full contrast; only its backing plate fades). Names, the
@@ -227,7 +231,12 @@ Refresh the data:
   commits nothing in a month when CDEC had nothing new.
 
 Dam types for the largest reservoirs follow the real structures; the rest are a reasonable guess by size and
-setting. Lake outlines are generated, not surveyed.
+setting. Lake outlines are generated, not surveyed, and so are the canyons round the dams.
+
+Rock, rockfill and concrete textures in `assets/textures/` (loaded on High quality only) are from
+[Poly Haven](https://polyhaven.com), licence [CC0](https://polyhaven.com/license): `rock_face_03` (`cliff*.jpg`),
+`rocks_ground_01` (`rockfill*.jpg`), `aerial_rocks_04` (`slope.jpg`) and `concrete_wall_006` (`concrete.jpg`), resized
+and recompressed.
 
 ## Tests
 

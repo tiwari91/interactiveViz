@@ -62,6 +62,9 @@ function colours(THREE) {
 	};
 }
 
+// The most an access road falls over four of its steps (0.36 along).
+const ROAD_DROP = 0.25;
+
 export function createDams(THREE, data, basins, world = null, quality = "high", photo = photoTextures(THREE, quality)) {
 	const high = quality === "high";
 	const surface = world ? groundSurface(basins, world) : null;
@@ -786,6 +789,9 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 			}
 			const w = 0.042;
 			const y = road.map(([ u, v ]) => Math.max(h(u, v), h(u, v + w), h(u, v - w)) + 0.02);
+			// It ends where the canyon drops away, rather than hang down the rock like a wall.
+			const edge = y.findIndex((v, i) => i > 4 && v - (y[i + 4] ?? v) > ROAD_DROP);
+			if (edge > 0) road.length = y.length = edge;
 			for (let k = 0; k < 3; k++) y.forEach((v, i) => (y[i] = i && i < y.length - 1 ? Math.max(v, (y[i - 1] + y[i + 1]) / 2) : v));
 			for (let i = 1; i < road.length; i++) {
 				const [ a, b ] = [ road[i - 1], road[i] ];

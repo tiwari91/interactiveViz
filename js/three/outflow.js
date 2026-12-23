@@ -291,7 +291,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	};
 	const ground = (x, z) => router.surface(x, z) + router.OFFSET;
 	// The strips lie on whichever is higher, the ground or its triangles, so no hump pokes through them.
-	const drawn = (x, z) => Math.max(router.surface(x, z), Math.min(router.surface(x, z) + 0.12, drawnGround(x, z) ?? -Infinity)) + router.OFFSET;
+	const drawn = (x, z) => Math.max(router.surface(x, z), Math.min(router.surface(x, z) + 0.4, drawnGround(x, z) ?? -Infinity)) + router.OFFSET;
 
 	// Outflow paths first, biggest rivers first: a smaller river that reaches one already
 	// laid down ends at the confluence instead of crossing it.

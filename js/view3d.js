@@ -9,6 +9,7 @@ import { createLakes, createOcean, waterUniforms } from "./three/water.js";
 import { createDams } from "./three/dams.js";
 import { createGaugeLinks } from "./three/gaugeLinks.js";
 import { createOutflow } from "./three/outflow.js";
+import { waterTextures } from "./three/waterTextures.js";
 import { createRiparian } from "./three/riparian.js";
 import { createWildlife } from "./three/wildlife.js";
 import { loadShoreModels } from "./three/shoreModels.js";
@@ -119,12 +120,13 @@ export function createView3D(container, data, store, tooltip, audio) {
 		terrain.detail.anisotropy = sc.renderer.capabilities.getMaxAnisotropy();
 		await step(0.8, "Placing dams and rivers…");
 		const shared = waterUniforms(THREE, ui.quality);
+		const waterTex = waterTextures(THREE, ui.quality, Math.min(8, terrain.detail.anisotropy));
 		const snow = createSnow(THREE, terrain.grid, { sunDir: shared.uSunDir, quality: ui.quality });
 		const lakes = createLakes(THREE, basins, shared);
 		const ocean = createOcean(THREE, shared);
 		const dams = createDams(THREE, data, basins, world, ui.quality);
 		const links = createGaugeLinks(THREE, data, world, basins);
-		const outflow = createOutflow(THREE, basins, dams, world, shared, ui.quality);
+		const outflow = createOutflow(THREE, basins, dams, world, shared, ui.quality, { textures: waterTex, drawnGround: terrain.patchHeight });
 		const pulses = createPulses(THREE, outflow.outflowLines(), { perLine: ui.quality === "low" ? 4 : 8 });
 		outflow.group.add(pulses.points);
 		// Meltwater: in the melt months (April to July) pale pulses run down each mountain
@@ -1299,7 +1301,6 @@ export function createView3D(container, data, store, tooltip, audio) {
 			target = snapshot(i);
 			snow.setTarget([ data.snow.north[i], data.snow.central[i], data.snow.south[i] ]);
 			meltRel = meltAt(i);
-			outflow.setWidths(target.outlet);
 			labels.setValues(i);
 			applyWeatherFor(i);
 		}
@@ -1309,7 +1310,6 @@ export function createView3D(container, data, store, tooltip, audio) {
 			const sFactor = sim.snowPct / 100;
 			const baseSnow = [ data.snow.north[sim.from], data.snow.central[sim.from], data.snow.south[sim.from] ];
 			snow.setTarget(baseSnow.map((v) => (v === null ? null : Math.round(v * sFactor))));
-			outflow.setWidths(target.outlet);
 			weather.apply(sim.precipPct > 140 ? (sim.precipPct - 140) / 80 : 0, sim.precipPct < 70 ? (70 - sim.precipPct) / 50 : 0, skyName(), sc.scene, shared);
 		}
 		setMonth(store.get().dateIndex);

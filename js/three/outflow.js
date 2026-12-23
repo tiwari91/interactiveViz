@@ -507,7 +507,10 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		const v0 = own.toLocal(...toe)[1] - own.midAt(from);
 		for (let d = from; d <= to; d += router.STEP) {
 			const p = own.toWorld(own.u0 - d, own.midAt(d) + v0 * (1 - smooth(from, from + 2, d)));
-			if (lakeAt(...p, own, 1.05)) return pts;
+			if (lakeAt(...p, own, 1.05)) {
+				// (the next lake begins right below: the river keeps to the canyon until it is there)
+				return d - from > 1.2 ? [ ...lead, p ] : pts;
+			}
 			lead.push(p);
 		}
 		const stem = ontoOwnStem(toe, own, lead);

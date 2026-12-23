@@ -10,7 +10,7 @@ const LAKE_DIRECTION = { ISB: [ 0.05, 0.04 ], COY: [ 0.02, 0.03 ], WSN: [ 0.05, 
 // search in makeBasin leaves the river in a hollow a little further on.
 const CANYON_END = {
 	SHA: [ 12, 2 ], CLE: [ 8, 3 ], DNP: [ 12, 1 ], NML: [ 12, -1.5 ], ALM: [ 12, 1 ], MIL: [ 12, -2 ], UNV: [ 12, 0 ], CHV: [ 12, -1 ],
-	INV: [ 10.5, 3 ], TRM: [ 9, 0 ], ISB: [ 12, -3 ], BLB: [ 12, -4 ], SLS: [ 12, 2 ], COY: [ 12, 3 ],
+	INV: [ 10.5, 3 ], TRM: [ 9, 0 ], ISB: [ 12, -3 ], BLB: [ 12, -4 ], SLS: [ 12, 2 ], COY: [ 12, 3 ], CTG: [ 6.5, 4 ],
 };
 // The lowest a canyon's floor may lie, where it opens onto another lake: Courtright's river runs into
 // Wishon and Clear Lake's into the one below Indian Valley, so those dams

@@ -448,7 +448,10 @@
 @keyframes front-shimmer { from { stroke-opacity: 0.35; } to { stroke-opacity: 0.9; } }
 .drought-2d .dpath-line { fill: none; stroke: #1d3a5c; stroke-width: 2; stroke-linecap: round; transition: stroke-dasharray 0.6s ease; }
 .drought-2d .dpath-stop2 circle { fill: #d99a3a; stroke: #1d3a5c; stroke-width: 1.5; }
-.drought-2d .dpath-stop2 text { font: 500 10px var(--font-mono); fill: #1d3a5c; paint-order: stroke; stroke: #f4f7fa; stroke-width: 3px; }
+.map-2d .dpath-tag { pointer-events: none; }
+.map-2d .dpath-tag line { stroke: var(--ink); stroke-width: 1; }
+.map-2d .dpath-tag rect { fill: var(--surface); stroke: color-mix(in srgb, var(--ink) 40%, var(--surface)); }
+.map-2d .dpath-tag text { font: 500 10px var(--font-mono); fill: var(--ink); }
 @media (prefers-reduced-motion: reduce) { .drought-2d .front-dry, .drought-2d .front-wet { animation: none; } .drought-2d .dpath-line { transition: none; } }
 
 /* Data failed to load: the message and a retry button stay over the stage. */

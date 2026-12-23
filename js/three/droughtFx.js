@@ -8,6 +8,7 @@
 //    driest large reservoir of a March or September, with a date label.
 // Under reduced motion nothing animates: fronts and the path change in one step, no dust, no flares.
 import { frontAt, flaresAt, recordLows, droughtPaths, pathProgress, stopLabel, stopReading, shortName } from "../drought.js";
+import { leader, LEADER_FROM } from "../tagPlace.js";
 
 const N = 128; // field texels across the 1000-unit world
 const FRONT_MS = 1600;
@@ -62,7 +63,7 @@ const PATH_FRAG = `
 		gl_FragColor = vec4(uColor, uA);
 	}`;
 
-export function createDroughtFx(THREE, { data, basins, world, container, labels, groundLocal, vScale, terrain, shared, quality, reduced, layer, uiBoxes = () => [] }) {
+export function createDroughtFx(THREE, { data, basins, world, container, labels, groundLocal, vScale, terrain, shared, quality, reduced, layer }) {
 	const bIdx = new Map(basins.basins.map((b, k) => [ b.r.id, k ]));
 	const nB = basins.basins.length;
 	// ---------- Dry and refill fronts ----------
@@ -232,13 +233,20 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 	const flareLayer = document.createElement("div");
 	flareLayer.className = "flares-3d";
 	flareLayer.setAttribute("aria-hidden", "true");
-	container.appendChild(flareLayer);
+	// The glow goes under the lake names, the texts over them.
+	const glowLayer = flareLayer.cloneNode();
+	glowLayer.classList.add("glow");
+	container.append(glowLayer, flareLayer);
 	const slots = Array.from({ length: MAX_FLARES }, () => {
 		const el = document.createElement("div");
 		el.className = "flare";
-		el.innerHTML = "<span class=\"flare-core\"></span><span class=\"flare-ring\"></span><span class=\"flare-ring\"></span><span class=\"flare-ring\"></span><span class=\"flare-text\"></span>";
+		el.innerHTML = "<span class=\"flare-text\"></span>";
 		flareLayer.appendChild(el);
-		return { el, f: null, t0: 0 };
+		const glow = document.createElement("div");
+		glow.className = "flare";
+		glow.innerHTML = "<span class=\"flare-core\"></span><span class=\"flare-ring\"></span><span class=\"flare-ring\"></span><span class=\"flare-ring\"></span>";
+		glowLayer.appendChild(glow);
+		return { el, glow, f: null, t0: 0, mem: { k: -1 } };
 	});
 	let queue = [];
 	const fired = [];
@@ -251,7 +259,7 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 		if (!fast) {
 			for (const s of slots) {
 				s.f = null;
-				s.el.classList.remove("on");
+				for (const e of [ s.el, s.glow ]) e.classList.remove("on");
 			}
 		}
 		queue = list.slice(0, MAX_FLARES * 2);
@@ -263,72 +271,59 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 			const f = queue.shift();
 			s.f = f;
 			s.t0 = now;
+			s.mem.k = -1;
 			s.el.dataset.id = f.r.id;
-			s.el.className = `flare flare-${f.kind}`;
+			s.el.className = `flare flare-${f.kind} no-room`;
 			s.el.lastChild.textContent = f.kind === "cross" ? `${shortName(f.r.name)} below 40%` : "";
+			s.glow.className = `flare flare-${f.kind}`;
 			void s.el.offsetWidth;
-			s.el.classList.add("on");
+			for (const e of [ s.el, s.glow ]) e.classList.add("on");
 			fired.push({ id: f.r.id, kind: f.kind, month: data.months[f.i], at: now });
 			if (fired.length > 200) fired.shift();
 		}
 	}
 	const v = new THREE.Vector3();
-	let flareDimmed = new Set();
-	function placeFlares(now, camera) {
-		let names = null;
-		const taken = [];
-		const dimNow = new Set();
-		const cr = container.getBoundingClientRect();
+	// This frame's tags, for the label layer to place (labels.js): text boxes with the lake they belong to.
+	let tags = [];
+	const sizes = new WeakMap(); // text element -> its size, measured once per text
+	document.fonts?.ready.then(() => slots.concat(paths.flatMap((p) => p.els)).forEach((s) => sizes.delete((s.el ?? s).lastChild)));
+	function sizeOf(t) {
+		let m = sizes.get(t);
+		if (!m || m.text !== t.textContent || !m.w) {
+			m = { text: t.textContent, w: t.offsetWidth, h: t.offsetHeight };
+			sizes.set(t, m);
+		}
+		return m;
+	}
+	// The tag's place, written relative to its lake; no place hides the text and leaves the mark.
+	const putter = (el, t, x, y) => (box) => {
+		el.classList.toggle("no-room", !box);
+		if (!box) return;
+		t.style.left = `${(box[0] - x).toFixed(1)}px`;
+		t.style.top = `${(box[1] - y).toFixed(1)}px`;
+	};
+	const outside = (x, y, c) => x < c[0] || x > c[1] || y < c[2] || y > c[3];
+	function placeFlares(now, camera, clip) {
 		for (const s of slots) {
 			if (!s.f) continue;
 			if (now - s.t0 > FLARE_MS || reduced()) {
 				s.f = null;
-				s.el.classList.remove("on");
+				for (const e of [ s.el, s.glow ]) e.classList.remove("on");
 				continue;
 			}
 			const b = basins.byId.get(s.f.r.id);
 			v.set(b.cx, b.levelFor(0.3) * vScale(), b.cz).project(camera);
-			const off = v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1;
 			const x = (v.x + 1) / 2 * container.clientWidth;
 			const y = (1 - v.y) / 2 * container.clientHeight;
-			s.el.style.visibility = off ? "hidden" : "";
-			s.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
-			// The "below 40%" label takes the side that stays clear of the lake names and the other
-			// flares' labels; a name it still cannot clear steps back while it shows.
+			const off = v.z > 1 || outside(x, y, clip);
+			for (const e of [ s.el, s.glow ]) {
+				e.style.visibility = off ? "hidden" : "";
+				e.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+			}
 			const t = s.el.lastChild;
 			if (off || !t.textContent) continue;
-			const tw = t.offsetWidth;
-			const th = t.offsetHeight;
-			if (!names) {
-				names = [ ...labels.layer.querySelectorAll(".lbl-text:not(.far)") ].filter((n) => n.closest(".lbl").style.display !== "none").map((n) => {
-					const r = n.getBoundingClientRect();
-					return { el: n, left: r.left - cr.left - 2, right: r.right - cr.left + 2, top: r.top - cr.top - 2, bottom: r.bottom - cr.top + 2 };
-				});
-			}
-			const spots = [];
-			for (const g of [ 14, 30, 48 ]) spots.push([ g, -g - th + 6 ], [ -g - tw, -g - th + 6 ], [ g, g - 6 ], [ -g - tw, g - 6 ], [ -tw / 2, -g - th ], [ -tw / 2, g ], [ g, -th / 2 ], [ -g - tw, -th / 2 ]);
-			const over = ([ dx, dy ]) => {
-				const box = { left: x + dx, right: x + dx + tw, top: y + dy, bottom: y + dy + th };
-				return [ ...names, ...taken ].filter((n) => box.left < n.right && n.left < box.right && box.top < n.bottom && n.top < box.bottom);
-			};
-			let best = spots[0];
-			let bh = over(best).length;
-			for (const sp of spots.slice(1)) {
-				if (!bh) break;
-				const h2 = over(sp).length;
-				if (h2 < bh) {
-					best = sp;
-					bh = h2;
-				}
-			}
-			t.style.left = `${best[0].toFixed(1)}px`;
-			t.style.top = `${best[1].toFixed(1)}px`;
-			for (const n of over(best)) if (n.el) dimNow.add(n.el);
-			taken.push({ left: x + best[0], right: x + best[0] + tw, top: y + best[1], bottom: y + best[1] + th });
+			tags.push({ x, y, ...sizeOf(t), gap: 14, worth: 8, strong: false, mem: s.mem, put: putter(s.el, t, x, y) });
 		}
-		for (const el of flareDimmed) if (!dimNow.has(el)) el.classList.remove("under-flare");
-		for (const el of dimNow) el.classList.add("under-flare");
-		flareDimmed = dimNow;
 		startFlares(now);
 	}
 
@@ -412,7 +407,7 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 			el.className = "dpath-stop";
 			el.dataset.id = s.r.id;
 			el.dataset.month = s.month;
-			el.innerHTML = `<span class="dpath-dot"></span><span class="dpath-text">${stopLabel(s)}</span>`;
+			el.innerHTML = `<span class="dpath-lead"></span><span class="dpath-dot"></span><span class="dpath-text">${stopLabel(s)}</span>`;
 			flareLayer.appendChild(el);
 			return el;
 		});
@@ -421,18 +416,12 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 	const pathGroup = new THREE.Group();
 	paths.forEach((p) => pathGroup.add(p.mesh));
 	let curF = 0;
-	let dimmed = new Set();
 	let targetI = 0;
-	function stepPath(dt, camera) {
+	function stepPath(dt, camera, clip) {
 		const k = reduced() ? 1 : 1 - Math.exp(-dt * 3);
 		curF = Math.abs(targetI - curF) > 18 ? targetI : curF + (targetI - curF) * k;
 		const cw = container.clientWidth;
 		const ch = container.clientHeight;
-		const cr = container.getBoundingClientRect();
-		let names = null;
-		const taken = [];
-		const dimNow = new Set();
-		const ui = uiBoxes();
 		for (const p of paths) {
 			const on = layer.path && targetI >= p.from && targetI <= p.to;
 			p.alpha += ((on ? 1 : 0) - p.alpha) * (reduced() ? 1 : k);
@@ -447,9 +436,8 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 			p.mesh.visible = p.alpha > 0;
 			p.stops.forEach((s, j) => {
 				const el = p.els[j];
-				const show = p.alpha > 0.05 && prog >= j - 1e-6;
+				const show = p.alpha > 0.5 && prog >= j - 1e-6;
 				el.classList.toggle("on", show);
-				el.style.opacity = show ? p.alpha.toFixed(2) : "0";
 				if (!show) return;
 				const b = basins.byId.get(s.r.id);
 				v.set(b.cx, (b.levelFor(0.3) + 1) * vScale(), b.cz).project(camera);
@@ -457,7 +445,7 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 				const y = (1 - v.y) / 2 * ch;
 				// A stop that is off screen shows nothing: its label must not wait at the edge of a view
 				// that has flown in somewhere else.
-				const off = v.z > 1 || x < 0 || y < 0 || x > cw || y > ch;
+				const off = v.z > 1 || outside(x, y, clip);
 				el.style.visibility = off ? "hidden" : "";
 				el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
 				// Only the newest stop keeps its date label, while its reading is current; earlier stops stay
@@ -466,51 +454,20 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 				const now = latest && !off ? stopReading(s, targetI) : null;
 				el.classList.toggle("dot-only", !now);
 				if (!now) return;
-				// The date label takes the side that stays clear of the lake names, other stops and the buttons.
 				const t = el.lastChild;
 				const text = stopLabel(now);
 				if (t.textContent !== text) t.textContent = text;
 				el.dataset.month = now.month;
-				const tw = t.offsetWidth;
-				const th = t.offsetHeight;
-				if (!names) {
-					names = [ ...labels.layer.querySelectorAll(".lbl-text:not(.far)") ].filter((n) => n.closest(".lbl").style.display !== "none").map((n) => {
-						const r = n.getBoundingClientRect();
-						return { el: n, left: r.left - cr.left - 2, right: r.right - cr.left + 2, top: r.top - cr.top - 2, bottom: r.bottom - cr.top + 2 };
-					});
-				}
-				const spots = [];
-				for (const g of [ 10, 26, 44 ]) spots.push([ g, -th / 2 ], [ -g - tw, -th / 2 ], [ -tw / 2, g ], [ -tw / 2, -g - th ], [ g, g * 0.7 ], [ -g - tw, -g * 0.7 - th ], [ g, -g * 0.7 - th ], [ -g - tw, g * 0.7 ]);
-				const over = ([ dx, dy ]) => {
-					const box = { left: x + dx, right: x + dx + tw, top: y + dy, bottom: y + dy + th };
-					return [ ...names, ...taken ].filter((n) => box.left < n.right && n.left < box.right && box.top < n.bottom && n.top < box.bottom);
-				};
-				const clamp = ([ dx, dy ]) => [ Math.max(6 - x, Math.min(cw - tw - 6 - x, dx)), Math.max(6 - y, Math.min(ch - th - 6 - y, dy)) ];
-				const underUi = ([ dx, dy ]) => ui.some((b) => x + dx < b[2] && x + dx + tw > b[0] && y + dy < b[3] && y + dy + th > b[1]);
-				let best = null;
-				let bh = Infinity;
-				for (const sp of spots.map(clamp)) {
-					if (underUi(sp)) continue;
-					const h2 = over(sp).length;
-					if (h2 < bh) {
-						best = sp;
-						bh = h2;
-					}
-					if (!bh) break;
-				}
-				// No place clear of the buttons and the card: the dot alone marks the stop.
-				el.classList.toggle("dot-only", !best);
-				if (!best) return;
-				t.style.left = `${best[0].toFixed(1)}px`;
-				t.style.top = `${best[1].toFixed(1)}px`;
-				// A lake name it still cannot clear steps back while the label shows, as under the record-low label.
-				for (const n of over(best)) if (n.el) dimNow.add(n.el);
-				taken.push({ left: x + best[0], right: x + best[0] + tw, top: y + best[1], bottom: y + best[1] + th });
+				const size = sizeOf(t);
+				if (size.w) tags.push({ x, y, ...size, worth: 14, strong: true, ring: 0, mem: el.mem ??= { k: -1 }, put: (box) => {
+					putter(el, t, x, y)(box);
+					const line = box && leader(box, x, y);
+					const lead = el.firstChild;
+					lead.style.width = line && line.length > LEADER_FROM ? `${line.length.toFixed(1)}px` : "0";
+					if (line) lead.style.transform = `rotate(${Math.atan2(line.dy, line.dx).toFixed(3)}rad)`;
+				} });
 			});
 		}
-		for (const el of dimmed) if (!dimNow.has(el)) el.classList.remove("under-path");
-		for (const el of dimNow) el.classList.add("under-path");
-		dimmed = dimNow;
 	}
 
 	return {
@@ -526,7 +483,8 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 			targetI = i;
 			curF = i;
 		},
-		update(dt, now, camera) {
+		// clip: [x0, x1, y0, y1], the part of the view these marks belong to.
+		update(dt, now, camera, clip) {
 			if (mixT < 1) {
 				mixT = reduced() ? 1 : Math.min(1, mixT + dt * 1000 / FRONT_MS);
 			}
@@ -534,17 +492,19 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 			U.uFrontMix.value = m;
 			U.uFrontOn.value = layer.front ? 1 : 0;
 			stepDust(dt, m);
-			placeFlares(now, camera);
-			stepPath(dt, camera);
+			tags = [];
+			placeFlares(now, camera, clip);
+			stepPath(dt, camera, clip);
 			flareLayer.classList.toggle("path-off", !layer.path);
 		},
+		tags: () => tags,
 		// For tests and the camera follow.
 		stats: () => ({ ...stats, mix: U.uFrontMix.value, on: U.uFrontOn.value, dust: dustPts.visible ? dustLive : 0 }),
 		flares: () => {
 			// Flare labels that overlap a lake name still at full strength, or another flare label.
 			const ov = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-			const texts = slots.filter((s) => s.f && s.el.lastChild.textContent && s.el.style.visibility !== "hidden").map((s) => ({ id: s.f.r.id, r: s.el.lastChild.getBoundingClientRect() }));
-			const names = [ ...labels.layer.querySelectorAll(".lbl-text:not(.far)") ].filter((n) => n.closest(".lbl").style.display !== "none" && !/under-(flare|path|record)/.test(n.className)).map((n) => ({ name: n.textContent, r: n.getBoundingClientRect() }));
+			const texts = slots.filter((s) => s.f && s.el.lastChild.textContent && s.el.style.visibility !== "hidden" && !s.el.classList.contains("no-room")).map((s) => ({ id: s.f.r.id, r: s.el.lastChild.getBoundingClientRect() }));
+			const names = [ ...labels.layer.querySelectorAll(".lbl-text:not(.far)") ].filter((n) => n.closest(".lbl").style.display !== "none").map((n) => ({ name: n.textContent, r: n.getBoundingClientRect() }));
 			const clash = texts.flatMap((t, i) => [ ...names.filter((n) => ov(t.r, n.r)).map((n) => `${t.id}/${n.name}`), ...texts.slice(i + 1).filter((u) => ov(t.r, u.r)).map((u) => `${t.id}/${u.id}`) ]);
 			return { active: slots.filter((s) => s.f).map((s) => ({ id: s.f.r.id, kind: s.f.kind, month: data.months[s.f.i] })), queued: queue.map((f) => f.r.id), fired: fired.slice(), labels: texts.length, clash };
 		},
@@ -560,6 +520,7 @@ export function createDroughtFx(THREE, { data, basins, world, container, labels,
 			A.tex.dispose();
 			B.tex.dispose();
 			flareLayer.remove();
+			glowLayer.remove();
 		},
 	};
 }

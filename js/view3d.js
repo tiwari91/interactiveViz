@@ -526,7 +526,6 @@ export function createView3D(container, data, store, tooltip, audio) {
 			groundLocal: (x, z) => groundAt(x, z) / vScale,
 			vScale: () => vScale,
 			reduced: () => reducedMotion.matches,
-			uiBoxes: () => uiBoxes(),
 		});
 		land.add(drought.dustPts, drought.pathGroup);
 		const topAt = (x, z, k = vScale) => {
@@ -993,8 +992,6 @@ export function createView3D(container, data, store, tooltip, audio) {
 			pulses.update(dt, cur.outlet, outflow.group.visible && !reducedMotion.matches);
 			snow.update(reducedMotion.matches ? 1 : k * 0.7);
 			melt.update(dt, meltRel, snow.mesh.visible && !reducedMotion.matches);
-			placeRecord();
-			drought.update(dt, now, sc.camera);
 			cur.dryness += (target.dryness - cur.dryness) * k * 0.6;
 			cur.gold += (target.gold - cur.gold) * k * 0.6;
 
@@ -1026,6 +1023,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				if (shift) sc.camera.setViewOffset(w, h, -shift, 0, w, h);
 				else sc.camera.clearViewOffset();
 			}
+			sc.camera.updateMatrixWorld();
 			// Portrait stages split top/bottom (top = the picked month), wide ones left/right.
 			const stacked = h > w;
 			if (stacked !== controls.stacked) controls.setStacked(stacked);
@@ -1034,6 +1032,13 @@ export function createView3D(container, data, store, tooltip, audio) {
 			if (ui.comparing) {
 				const split = Math.round((stacked ? h : w) * controls.divider);
 				halves = stacked ? [ [ 0, w, 0, split ], [ 0, w, split, h ] ] : [ [ 0, split, 0, h ], [ split, w, 0, h ] ];
+			}
+			// The drought marks belong to the current month, so in a compare they keep to its half.
+			const own = halves ? halves[1] : [ 0, w, 0, h ];
+			drought.update(dt, now, sc.camera, own);
+			const recordTag = placeRecord(own);
+			const tags = [ ...drought.tags(), ...(recordTag ? [ recordTag ] : []) ];
+			if (halves) {
 				// WebGL scissor boxes count y up from the bottom.
 				const scissor = ([ x0, x1, y0, y1 ]) => sc.renderer.setScissor(x0, h - y1, x1 - x0, y1 - y0);
 				sc.renderer.setScissorTest(true);
@@ -1082,18 +1087,12 @@ export function createView3D(container, data, store, tooltip, audio) {
 				}
 				// Names keep clear of the month pickers and their summary chips.
 				const cr = container.getBoundingClientRect();
-				const avoid = controls.tagRects().map((r) => [ r.left - cr.left - 4, r.top - cr.top - 4, r.right - cr.left + 4, r.bottom - cr.top + 4 ]);
+				const avoid = [ ...uiBoxes(), ...controls.tagRects().map((r) => [ r.left - cr.left - 4, r.top - cr.top - 4, r.right - cr.left + 4, r.bottom - cr.top + 4 ]) ];
 				labelsLeft.update(sc.camera, w, h, null, false, sc.controls.target, groundAt, reachScale, halves[0], avoid);
-				labels.update(sc.camera, w, h, store.get().selected ?? hovered, false, sc.controls.target, groundAt, reachScale, halves[1], avoid, vScale);
+				labels.update(sc.camera, w, h, store.get().selected ?? hovered, false, sc.controls.target, groundAt, reachScale, halves[1], avoid, vScale, tags);
 			} else {
 				if (labelsLeft) labelsLeft.update(sc.camera, w, h, null, true);
-				const cr = container.getBoundingClientRect();
-				const avoid = [ ...uiBoxes() ];
-				for (const el of container.querySelectorAll(".dpath-text")) {
-					const r = el.getBoundingClientRect();
-					if (r.width > 0 && r.height > 0) avoid.push([ r.left - cr.left - 4, r.top - cr.top - 4, r.right - cr.left + 4, r.bottom - cr.top + 4 ]);
-				}
-				labels.update(sc.camera, w, h, store.get().selected ?? hovered, false, sc.controls.target, groundAt, reachScale, null, avoid, vScale);
+				labels.update(sc.camera, w, h, store.get().selected ?? hovered, false, sc.controls.target, groundAt, reachScale, null, uiBoxes(), vScale, tags);
 			}
 
 			if (now - lastAudio > 150) {
@@ -1111,7 +1110,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			if (now - uiAt < 250) return uiCache;
 			uiAt = now;
 			const cr = container.getBoundingClientRect();
-			uiCache = [ ...stage.querySelectorAll(".controls-3d .chip, .detail-card, .stage-btn, .mode-switch, .stage-hint") ].map((el) => el.getBoundingClientRect())
+			uiCache = [ ...stage.querySelectorAll(".controls-3d .chip, .detail-card, .stage-btn, .mode-switch, .stage-hint, .compass, .scale-bar, .welcome, .tour-card") ].map((el) => el.getBoundingClientRect())
 				.filter((r) => r.width > 0 && r.height > 0)
 				.map((r) => [ r.left - cr.left - 4, r.top - cr.top - 4, r.right - cr.left + 4, r.bottom - cr.top + 4 ]);
 			return uiCache;
@@ -1157,7 +1156,6 @@ export function createView3D(container, data, store, tooltip, audio) {
 		function hideRecord() {
 			clearTimeout(recordTimer);
 			record.classList.remove("on");
-			undimLabels();
 		}
 		function showRecord(i) {
 			const r = recordAt.get(i)?.[0];
@@ -1167,60 +1165,37 @@ export function createView3D(container, data, store, tooltip, audio) {
 			}
 			hideRecord();
 			record.dataset.id = r.id;
+			recordMem.k = -1;
 			record.querySelector(".record-text").textContent = `${shortName(r.name)} ${Math.round(r.series[i] / r.capacity * 100)}%, lowest since ${sinceYear}`;
 			// Restart the settle animation.
 			void record.offsetWidth;
 			record.classList.add("on");
 			recordTimer = setTimeout(hideRecord, 4500);
 		}
-		// Lake names the record label could not get clear of are dimmed while it shows.
-		let dimmed = [];
-		function undimLabels() {
-			for (const el of dimmed) el.classList.remove("under-record");
-			dimmed = [];
-		}
 		const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-		function placeRecord() {
+		const recordMem = { k: -1 };
+		// Moves the ring onto its lake and returns the label as a tag for the label layer to place.
+		function placeRecord(clip) {
 			const id = record.dataset.id;
-			if (!id || !record.classList.contains("on")) return;
+			if (!id || !record.classList.contains("on")) return null;
 			const b = basins.byId.get(id);
 			v3.set(b.cx, b.levelFor(0.3) * vScale, b.cz).project(sc.camera);
-			const off = v3.z > 1 || Math.abs(v3.x) > 1.1 || Math.abs(v3.y) > 1.1;
-			record.style.visibility = off ? "hidden" : "";
 			const x = (v3.x + 1) / 2 * container.clientWidth;
-			// The label sits below the ring, slid sideways to stay inside the view.
-			// The label sits below the ring, or above or to the left of it when that keeps it clear
-			// of the lake names; slid sideways to stay inside the view.
 			const y = (1 - v3.y) / 2 * container.clientHeight;
-			const text = record.lastChild;
-			const tw = text.offsetWidth;
-			const th = text.offsetHeight;
-			const cw = container.clientWidth;
-			const clampX = (lx) => Math.min(cw - tw - 6, Math.max(6, lx));
-			const spots = [ [ clampX(x + 20 - tw * 0.3), y + 28 ], [ clampX(x + 20 - tw * 0.3), y - 28 - th ], [ clampX(x - 30 - tw), y + 28 ], [ clampX(x + 30), y - 28 - th ] ];
-			const cr = container.getBoundingClientRect();
-			const names = [ ...labels.layer.querySelectorAll(".lbl-text:not(.far)") ].filter((el) => el.closest(".lbl").style.display !== "none").map((el) => {
-				const r = el.getBoundingClientRect();
-				return { el, left: r.left - cr.left - 3, right: r.right - cr.left + 3, top: r.top - cr.top - 3, bottom: r.bottom - cr.top + 3 };
-			});
-			const hits = ([ lx, ly ]) => names.filter((n) => overlaps(n, { left: lx, right: lx + tw, top: ly, bottom: ly + th }));
-			let best = spots[0];
-			let bestHits = hits(best);
-			for (const sp of spots.slice(1)) {
-				if (!bestHits.length) break;
-				const h2 = hits(sp);
-				if (h2.length < bestHits.length) {
-					best = sp;
-					bestHits = h2;
-				}
-			}
-			text.style.left = `${(best[0] - x).toFixed(1)}px`;
-			text.style.top = `${(best[1] - y).toFixed(1)}px`;
-			const under = bestHits.map((n) => n.el);
-			for (const el of dimmed) if (!under.includes(el)) el.classList.remove("under-record");
-			for (const el of under) el.classList.add("under-record");
-			dimmed = under;
+			const off = v3.z > 1 || x < clip[0] || x > clip[1] || y < clip[2] || y > clip[3];
+			record.style.visibility = off ? "hidden" : "";
 			record.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+			if (off) return null;
+			const text = record.lastChild;
+			return {
+				x, y, w: text.offsetWidth, h: text.offsetHeight, gap: 28, worth: 12, strong: true, mem: recordMem,
+				put(box) {
+					record.classList.toggle("no-room", !box);
+					if (!box) return;
+					text.style.left = `${(box[0] - x).toFixed(1)}px`;
+					text.style.top = `${(box[1] - y).toFixed(1)}px`;
+				},
+			};
 		}
 
 		// Event moments, a few seconds each and only in their month: Feb 2017, white water bursting
@@ -1596,10 +1571,10 @@ export function createView3D(container, data, store, tooltip, audio) {
 			},
 			eventFx: () => ({ name: fx ? fx.name : null, level: fxLevel, rain: rain.visible, spill: oroIdx >= 0 ? cur.spill[oroIdx] : null }),
 			recordLow: () => {
-				// Lake names the label overlaps without being dimmed (should be none).
+				// Lake names the label overlaps (should be none).
 				const t = record.lastChild.getBoundingClientRect();
-				const clash = record.classList.contains("on") ? [ ...labels.layer.querySelectorAll(".lbl-text:not(.far)") ].filter((el) => !el.classList.contains("under-record") && el.closest(".lbl").style.display !== "none" && overlaps(el.getBoundingClientRect(), t)).map((el) => el.textContent) : [];
-				return { id: record.dataset.id, on: record.classList.contains("on"), text: record.querySelector(".record-text").textContent, clash, dimmed: dimmed.length };
+				const clash = record.classList.contains("on") ? [ ...labels.layer.querySelectorAll(".lbl-text:not(.far)") ].filter((el) => el.closest(".lbl").style.display !== "none" && overlaps(el.getBoundingClientRect(), t)).map((el) => el.textContent) : [];
+				return { id: record.dataset.id, on: record.classList.contains("on"), text: record.querySelector(".record-text").textContent, clash };
 			},
 			recordMonths: () => [ ...recordAt.entries() ].map(([ i, rs ]) => ({ i, ids: rs.map((r) => r.id), pct: rs[0].series[i] / rs[0].capacity })),
 			outflowLine: (id) => outflow.riverPath(basins.basins.findIndex((b) => b.r.id === id)).pts,

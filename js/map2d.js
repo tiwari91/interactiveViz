@@ -4,6 +4,7 @@ import { markColor, makeProjection, meander, flowScale, MAJOR_CAPACITY, fmtPct }
 import { ensurePatterns } from "./legend.js";
 import { frontAt, droughtPaths, pathProgress, stopLabel, stopReading } from "./drought.js";
 import { moveTarget } from "./roving.js";
+import { hit, inside, nameWorth, leader, leaderBoxes, pickSpot, LAKE_COST, LEADER_FROM } from "./tagPlace.js";
 
 const d3 = window.d3;
 const LABEL_LEFT = new Set([ "CLE", "BER", "WHI" ]);
@@ -87,6 +88,20 @@ export function createMap2D(container, data, store, tooltip, audio) {
 		.attr("text-anchor", (d) => (LABEL_LEFT.has(d.id) ? "end" : "start"))
 		.attr("dy", "0.35em")
 		.text((d) => d.name.replace(/ \(.*\)$/, "").replace(/ (Dam|Reservoir)$/, ""));
+
+	// The drought path's date tag, placed together with the names (placeLabels).
+	const tag = gLabels.append("g").attr("class", "dpath-tag").attr("display", "none");
+	tag.append("line");
+	tag.append("rect").attr("rx", 3).attr("height", 17);
+	tag.append("text").attr("x", 5).attr("y", 12);
+	const tagMem = { id: null, k: -1 };
+	let tagStop = null; // the newest stop and its current reading, set by drawDrought
+	document.fonts?.ready.then(() => {
+		labels.each(function () {
+			this.__w = 0;
+		});
+		if (size.w) placeLabels();
+	});
 
 	function showFor(r, x, y) {
 		const i = store.get().dateIndex;
@@ -209,24 +224,81 @@ export function createMap2D(container, data, store, tooltip, audio) {
 		}).attr("y", function () {
 			return transform.applyY(this.__pos[1]) - 3.5;
 		});
-		// Largest first; flip a label that would leave the stage, hide one that would overlap.
-		const placed = [];
-		labels.each(function (r) {
+		update(store.get());
+	}
+
+	// Names and the path's date tag in one pass, by the 3D view's rules (tagPlace.js): the tag takes
+	// the spot that costs the smallest names, then the names go largest first, on the side they
+	// have or the one that covers fewer lakes. What finds no room is not drawn.
+	function placeLabels() {
+		const grow = Math.sqrt(transform.k);
+		const bounds = [ 4, 4, size.w - 4, size.h - 4 ];
+		const cr = container.getBoundingClientRect();
+		const ui = [ ...stage.querySelectorAll(".stage-btn, .mode-switch, .stage-hint, .detail-card, .welcome, .tour-card") ].map((el) => el.getBoundingClientRect())
+			.filter((r) => r.width > 0 && r.height > 0)
+			.map((r) => [ r.left - cr.left - 4, r.top - cr.top - 4, r.right - cr.left + 4, r.bottom - cr.top + 4 ]);
+		const discs = reservoirs.map((r) => {
+			const [ x, y ] = screenPos(r.id);
+			const d = Math.max(3, rCap(r.capacity) * grow) * 0.8;
+			return { id: r.id, box: [ x - d, y - d, x + d, y + d ], cost: LAKE_COST };
+		});
+		const items = labels.nodes().map((el) => {
+			const r = el.__data__;
 			const [ x, y ] = screenPos(r.id);
 			const off = Math.max(3, rCap(r.capacity) * grow) + 4;
-			const w = this.__w || (this.__w = this.getComputedTextLength());
-			let left = LABEL_LEFT.has(r.id);
-			if (left && x - off - w < 4) left = false;
-			else if (!left && x + off + w > size.w - 4) left = true;
-			const x0 = left ? x - off - w : x + off;
-			const box = [ x0 - 2, y - 8, x0 + w + 2, y + 8 ];
-			const clash = placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]);
-			if (!clash) placed.push(box);
-			d3.select(this).attr("text-anchor", left ? "end" : "start")
-				.attr("display", clash ? "none" : null)
-				.attr("transform", `translate(${left ? x - off : x + off},${y})`);
+			// (A name that is not drawn measures 0 wide.)
+			if (!el.__w) el.removeAttribute("display");
+			const w = el.__w || (el.__w = el.getComputedTextLength());
+			const box = (x0) => [ x0 - 2, y - 9, x0 + w + 2, y + 9 ];
+			return { el, r, y, at: [ x + off, x - off ], sides: [ box(x + off), box(x - off - w) ] };
 		});
-		update(store.get());
+		const sideFor = (it, placed) => {
+			const free = (k) => inside(it.sides[k], bounds) && !placed.some((p) => hit(it.sides[k], p));
+			if (it.el.__side >= 0 && free(it.el.__side)) return it.el.__side;
+			const order = LABEL_LEFT.has(it.r.id) ? [ 1, 0 ] : [ 0, 1 ];
+			const covers = (k) => discs.reduce((n, d) => n + (d.id !== it.r.id && hit(it.sides[k], d.box) ? 1 : 0), 0);
+			return order.filter(free).sort((a, b) => covers(a) - covers(b))[0] ?? -1;
+		};
+		const placed = [ ...ui ];
+		let box = null;
+		const ring = tagStop ? Math.max(3, rCap(tagStop.r.capacity) * grow) : 0; // the lake's ring
+		if (tagStop) {
+			const [ x, y ] = screenPos(tagStop.r.id);
+			if (inside([ x, y, x, y ], bounds)) {
+				const plan = [ ...ui ];
+				const names = [];
+				for (const it of items) {
+					const k = sideFor(it, plan);
+					if (k < 0) continue;
+					plan.push(it.sides[k]);
+					names.push({ box: it.sides[k], cost: nameWorth(it.r, reservoirs[0].capacity) });
+				}
+				tag.attr("display", null).select("text").text(tagStop.text);
+				const w = Math.ceil(tag.select("text").node().getComputedTextLength()) + 10;
+				tag.select("rect").attr("width", w);
+				if (tagMem.id !== tagStop.r.id) Object.assign(tagMem, { id: tagStop.r.id, k: -1 });
+				box = pickSpot({ x, y, w, h: 17, gap: ring + 5, ring, worth: 14, mem: tagMem }, { bounds, hard: ui, soft: [ ...names, ...discs ] });
+			}
+		}
+		tag.attr("display", box ? null : "none");
+		if (box) {
+			tag.attr("transform", `translate(${box[0]},${box[1]})`);
+			const [ x, y ] = screenPos(tagStop.r.id);
+			const line = leader(box, x, y);
+			const from = ring / (line.length || 1); // the line starts at the ring
+			tag.select("line").attr("display", line.length > LEADER_FROM + ring ? null : "none")
+				.attr("x1", x + line.dx * from - box[0]).attr("y1", y + line.dy * from - box[1])
+				.attr("x2", x + line.dx - box[0]).attr("y2", y + line.dy - box[1]);
+			placed.push([ box[0] - 3, box[1] - 1, box[2] + 3, box[3] + 1 ], ...leaderBoxes(box, x, y, ring));
+		}
+		for (const it of items) {
+			const k = sideFor(it, placed);
+			it.el.__side = k;
+			if (k >= 0) placed.push(it.sides[k]);
+			d3.select(it.el).attr("text-anchor", k === 1 ? "end" : "start")
+				.attr("display", k < 0 ? "none" : null)
+				.attr("transform", `translate(${it.at[Math.max(0, k)]},${it.y})`);
+		}
 	}
 
 	function drawDrought(dateIndex) {
@@ -245,6 +317,7 @@ export function createMap2D(container, data, store, tooltip, audio) {
 			.style("--v", (d) => d.v.toFixed(2))
 			.transition().duration(ms).attr("r", (d) => d.km * pxPerKm * k);
 		const line = d3.line().curve(d3.curveCatmullRom.alpha(0.5));
+		tagStop = null;
 		gPath.selectAll("g.dpath").data(paths2d.filter((p) => dateIndex >= p.from && dateIndex <= p.to), (p) => p.label).join((en) => {
 			const g = en.append("g").attr("class", "dpath");
 			g.append("path").attr("class", "dpath-line");
@@ -266,20 +339,19 @@ export function createMap2D(container, data, store, tooltip, audio) {
 			g.select("path").attr("stroke-dasharray", `${drawn.toFixed(1)} ${L.toFixed(1)}`);
 			const reached = p.stops.filter((_, j) => j <= prog + 1e-6);
 			const newest = reached[reached.length - 1];
+			const reading = newest && stopReading(newest, dateIndex);
+			if (reading) tagStop = { r: newest.r, text: stopLabel(reading) };
 			g.selectAll("g.dpath-stop2").data(reached, (st) => st.month).join((en) => {
 				const sg = en.append("g").attr("class", "dpath-stop2");
 				sg.append("circle").attr("r", 3.5);
-				sg.append("text").attr("x", 7).attr("y", -6);
 				return sg;
-			}).attr("transform", (st) => `translate(${screenPos(st.r.id).join(",")})`).select("text").text((st) => {
-				const now = st === newest ? stopReading(st, dateIndex) : null;
-				return now ? stopLabel(now) : "";
-			});
+			}).attr("transform", (st) => `translate(${screenPos(st.r.id).join(",")})`);
 		});
 	}
 
 	function update({ dateIndex, selected }) {
 		drawDrought(dateIndex);
+		placeLabels();
 		snowAreas.style("fill-opacity", (f) => {
 			const v = data.snow[sectionOf.get(f.properties.name)][dateIndex];
 			return v === null ? 0 : (0.08 + 0.5 * Math.min(1, v / 150)).toFixed(3);

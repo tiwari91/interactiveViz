@@ -22,7 +22,7 @@ The original 2016 page is kept, unchanged apart from data paths, in [`legacy/`](
   [Data](#data) for what the numbers mean.
 - **2D map:** fitted, responsive conic projection; glyphs with ring = capacity and disc = storage, coloured
   by % full; animated stream links whose width follows river flow; zoom and pan; tooltips on hover, tap and
-  keyboard focus; labels that avoid each other.
+  keyboard focus; labels that avoid each other, with the drought path's date tag placed among them.
 - **3D view (three.js r147):** real relief from NOAA ETOPO1 elevation (7x vertical exaggeration), coloured from
   valley fields to Sierra rock and snow, browning as statewide storage falls. Each reservoir is a lake carved into
   the terrain: its water level comes from a volume table of the basin, so a low reservoir shrinks and exposes red-brown
@@ -34,7 +34,10 @@ The original 2016 page is kept, unchanged apart from data paths, in [`legacy/`](
   releases or spills. Rivers run downhill on the terrain in cut banks with bends and gravel bars, and join where they meet: an inflow into each lake and an outflow below each dam (the water's width still follows the release). Trees grow in groves by the water, on north-facing slopes and in hollows; like the dams they are drawn larger than life so they can be seen, but well below dam size, and they fade out with distance. From the state view the main Central Valley rivers, the Delta's main channels, and the California Aqueduct (with its West and East branches to Pyramid, Castaic and Perris) and Delta-Mendota Canal are drawn as a faint glowing layer from approximate waypoints; it fades out close up. The aqueduct line passes San Luis Reservoir, which is not one of the tracked reservoirs. The 2016 gauge-to-reservoir relationships are data, so they are drawn as dashed arcs (hidden until you hover a reservoir or turn on Gauge links).
   The drought front (sand wash round lakes far below average, teal wash round refilling ones) is a map mark for the wide views: it fades out as you fly in to a lake, so the land there shows its own colours. Land outside California is muted and darker.
   Animated lakes and ocean, sky with Day / Golden hour / Night, fly-to on click with a detail card and
-  sparkline, labels that give way with distance (the text keeps full contrast; only its backing plate fades), a drought
+  sparkline, labels that give way with distance (the text keeps full contrast; only its backing plate fades). Names, the
+  drought path's date, the "below 40%" tags and the record-low label are placed together (`js/tagPlace.js`,
+  `js/three/labels.js`), so none covers another or a button: the date takes the spot that costs the smallest names, the
+  other names go largest first, the "below 40%" tags use what is left, and what finds no room is not drawn. There is also a drought
   replay with a camera path (cuts between stops under reduced motion), a compare split
   (e.g. Sep 2014 vs Apr 2017), and a Low/High quality setting (Low by default on phones).
 - **% of average.** Each reservoir's storage and the statewide total are also shown as a share of the average
@@ -234,7 +237,7 @@ saves screenshots to `tests/screenshots/`.
 CHROME_BIN=/path/to/chrome-headless-shell node tests/check.mjs
 # PLAYWRIGHT_FROM=/path/to/package.json selects which install of playwright to load
 # ONLY=zoom (or layers, drought, years) runs one group of checks, in a couple of minutes
-# SECTION=base (or 2d, 3d-a, 3d-b, motion, ux, phone) runs one part; ux covers the state view
+# SECTION=base (or 2d, 3d-a, 3d-b, motion, ux, phone) runs one part; ux covers the state view and label overlaps
 ```
 
 On a Mac the checks draw with the GPU through Metal, so the full run takes about 8 minutes; elsewhere they use

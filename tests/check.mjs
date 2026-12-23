@@ -127,6 +127,134 @@ async function waitStill(page, ms = 2500) {
 	await page.waitForTimeout(ms);
 }
 
+// Every label on the map: names, the path's date, "below 40%" and record-low tags. None may overlap
+// another or a button, and each text keeps 4.5:1 on its own plate.
+const readLabels = (page) => page.evaluate(() => {
+	const seen = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const c = getComputedStyle(n); if (c.display === "none" || c.visibility === "hidden" || +c.opacity < 0.05) return false; } return true; };
+	const rgba = (c) => { const m = c.match(/[\d.]+/g).map(Number); const k = c.startsWith("color(") ? 255 : 1; return [ m[0] * k, m[1] * k, m[2] * k, m[3] ?? 1 ]; };
+	const lum = (c) => { const [ r, g, b ] = c.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+	const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+	const flat = document.body.dataset.mode === "2d";
+	const list = [ ...document.querySelectorAll(flat ? ".map-2d .label, .map-2d .dpath-tag" : ".lbl-text, .dpath-text, .flare-text, .record-text") ].filter((e) => e.textContent && seen(e) && e.getBoundingClientRect().width).map((e) => {
+		const r = (e.querySelector("rect") ?? e).getBoundingClientRect(); // a 2D tag without its line
+		let ink, plate;
+		if (flat) {
+			const t = e.matches("text") ? e : e.querySelector("text");
+			ink = rgba(getComputedStyle(t).fill);
+			plate = rgba(t === e ? getComputedStyle(t).stroke : getComputedStyle(e.querySelector("rect")).fill);
+		} else [ ink, plate ] = [ rgba(getComputedStyle(e).color), rgba(getComputedStyle(e).backgroundColor) ];
+		// A see-through plate counts at its worst: over white and over black.
+		const over = (v) => plate.slice(0, 3).map((c) => c * plate[3] + v * (1 - plate[3]));
+		return { text: e.textContent.trim(), tag: !e.matches(".label, .lbl-text"), box: [ r.left, r.top, r.right, r.bottom ], contrast: Math.min(ratio(ink.slice(0, 3), over(255)), ratio(ink.slice(0, 3), over(0))) };
+	});
+	const hit = (a, b) => a[0] < b[2] - 0.5 && a[2] > b[0] + 0.5 && a[1] < b[3] - 0.5 && a[3] > b[1] + 0.5;
+	const ui = [ ...document.querySelectorAll(".controls-3d .chip, .map-dock > *, .stage-hint") ].filter(seen).map((e) => { const r = e.getBoundingClientRect(); return [ r.left, r.top, r.right, r.bottom ]; }).filter((b) => b[2] > b[0]);
+	const clash = list.flatMap((a, i) => [ ...list.slice(i + 1).filter((b) => hit(a.box, b.box)).map((b) => `${a.text} / ${b.text}`), ...(ui.some((b) => hit(a.box, b)) ? [ `${a.text} / button` ] : []) ]);
+	// The line from the path's tag to its lake crosses no name either.
+	for (const e of document.querySelectorAll(flat ? ".map-2d .dpath-tag line" : ".dpath-lead")) {
+		if (!seen(e)) continue;
+		let ends;
+		if (flat) {
+			const m = e.getScreenCTM();
+			ends = [ 1, 2 ].map((n) => new DOMPoint(e[`x${n}`].baseVal.value, e[`y${n}`].baseVal.value).matrixTransform(m)).map((p) => [ p.x, p.y ]);
+		} else {
+			const at = e.parentElement.getBoundingClientRect();
+			const turn = parseFloat(e.style.transform.slice(7));
+			ends = [ [ at.left, at.top ], [ at.left + e.offsetWidth * Math.cos(turn), at.top + e.offsetWidth * Math.sin(turn) ] ];
+		}
+		for (const l of list) if (!l.tag) {
+			for (let k = 0; k <= 1; k += 0.05) {
+				const [ x, y ] = [ 0, 1 ].map((i) => ends[0][i] + (ends[1][i] - ends[0][i]) * k);
+				if (!hit([ x - 1, y - 1, x + 1, y + 1 ], l.box)) continue;
+				clash.push(`${l.text} / line to the path's tag`);
+				break;
+			}
+		}
+	}
+	return { names: list.filter((l) => !l.tag).length, tags: list.filter((l) => l.tag).map((l) => l.text), clash, contrast: Math.min(...list.map((l) => l.contrast)) };
+});
+
+async function labelChecks(browser, base) {
+	for (const [ width, height ] of [ [ 1280, 720 ], [ 1920, 1080 ] ]) for (const mode of [ "2d", "3d" ]) {
+		const { ctx, page } = await openPage(browser, base, { query: `?mode=${mode}`, viewport: { width, height } });
+		if (mode === "3d") await waitStill(page, 1500);
+		await page.waitForTimeout(700);
+		const l = await readLabels(page);
+		check(`Labels ${mode} at ${width}x${height}: nothing overlaps in the opening view`, !l.clash.length && l.names >= 5 && l.tags.some((t) => t.startsWith("Sep 2014")), l.clash.join(", ") || `${l.names} names, ${l.tags.join(", ")}`);
+		await ctx.close();
+	}
+	for (const scheme of [ "light", "dark" ]) {
+		for (const mode of [ "2d", "3d" ]) {
+			const { ctx, page } = await openPage(browser, base, { query: `?mode=${mode}`, scheme, viewport: { width: 1440, height: 900 } });
+			const seen = [];
+			const look = async (what) => seen.push({ what, ...(await readLabels(page)) });
+			// The opening view while the "below 40%" tags are up, then once they are gone.
+			await page.waitForTimeout(mode === "3d" ? 1500 : 500);
+			await look("opening");
+			if (mode === "3d") {
+				await waitStill(page, 1500);
+				await look("opening, at rest");
+			}
+			for (const m of [ "2014-09", "2015-09", "2021-09", "2022-09" ]) {
+				await setState(page, { dateIndex: await monthIndex(page, "2013-01") });
+				await page.waitForTimeout(150);
+				await setState(page, { dateIndex: await monthIndex(page, m) });
+				await page.waitForTimeout(900);
+				await look(m);
+			}
+			await setState(page, { dateIndex: await monthIndex(page, "2014-09") });
+			if (mode === "2d") for (const k of [ 2, 4, 1 ]) {
+				await page.evaluate((z) => window.droughtViz.views["2d"].setZoom(z), k);
+				await page.waitForTimeout(800);
+				await look(`zoom ${k}`);
+			} else for (const [ az, polar, k ] of [ [ -1.2, 0.7, 1 ], [ 0.9, 0.9, 1 ], [ 2.6, 0.8, 1.5 ], [ -0.4, 0.9, 3 ] ]) {
+				await page.evaluate(([ a, p, z ]) => {
+					const c = window.droughtViz.views["3d"].debug();
+					const b = c.basins.byId.get("NML");
+					const h = c.homePose();
+					c.setPose({ target: z > 1 ? [ b.cx, b.P, b.cz ] : h.target, dist: h.dist / z, az: a, polar: p });
+				}, [ az, polar, k ]);
+				await page.waitForTimeout(700);
+				await look(`turned ${az}, zoom ${k}`);
+			}
+			const bad = seen.filter((s) => s.clash.length);
+			check(`Labels ${mode} ${scheme}: no name or tag overlaps another or a button`, !bad.length && seen.every((s) => s.names >= 5), bad.length ? bad.map((s) => `${s.what}: ${s.clash.join(", ")}`).join("; ") : `${seen.length} views, ${Math.min(...seen.map((s) => s.names))} to ${Math.max(...seen.map((s) => s.names))} names`);
+			check(`Labels ${mode} ${scheme}: the opening view shows the path's date in full${mode === "3d" ? ' and "below 40%" tags' : ""}`, seen[0].tags.some((t) => /^Sep 2014 · .+ of avg$/.test(t)) && (mode === "2d" || seen[0].tags.some((t) => /below 40%$/.test(t))), seen[0].tags.join(", "));
+			check(`Labels ${mode} ${scheme}: every text at least 4.5:1 on its plate`, seen.every((s) => s.contrast >= 4.5), `lowest ${Math.min(...seen.map((s) => s.contrast)).toFixed(2)}:1`);
+			if (mode === "3d" && scheme === "light") {
+				await page.evaluate(() => window.droughtViz.views["3d"].resetView());
+				await waitStill(page, 900);
+				// Playing with the camera at rest: names stay where they are and do not come and go.
+				const play = await page.evaluate(async (from) => {
+					const st = window.droughtViz.store;
+					st.set({ dateIndex: from });
+					await new Promise((r) => setTimeout(r, 1200));
+					st.set({ playing: true });
+					const last = new Map();
+					let [ moves, blinks ] = [ 0, 0 ];
+					const t0 = performance.now();
+					while (performance.now() - t0 < 6000) {
+						await new Promise((r) => requestAnimationFrame(r));
+						for (const el of document.querySelectorAll(".labels-3d .lbl")) {
+							const now = `${!el.querySelector(".lbl-text").classList.contains("far")}|${el.classList.contains("left")}`;
+							const was = last.get(el);
+							if (was && was.now !== now) {
+								moves++;
+								if (performance.now() - was.at < 250) blinks++;
+							}
+							if (!was || was.now !== now) last.set(el, { now, at: performance.now() });
+						}
+					}
+					st.set({ playing: false });
+					return { moves, blinks, months: st.get().dateIndex - from };
+				}, await monthIndex(page, "2014-06"));
+				check("Labels: names do not flicker or jump while the timeline plays", play.blinks === 0 && play.moves <= play.months / 2, `${play.moves} changes, ${play.blinks} within 250 ms, over ${play.months} months`);
+			}
+			await ctx.close();
+		}
+	}
+}
+
 // Zoom input and exactness, from close, oblique views over steep canyon lakes: every input
 // (wheel, ctrl+wheel pinch, Safari gesture events, two-finger touch) zooms the right way; the
 // ground point under the pointer stays under it every frame; tilt moves one way per leg without
@@ -2219,6 +2347,7 @@ async function main() {
 		}
 		if (want("ux")) {
 			await homeViewChecks(browser, base);
+			await labelChecks(browser, base);
 		}
 		if (want("phone")) {
 		// ---------- iPhone 12 ----------

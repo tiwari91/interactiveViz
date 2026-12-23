@@ -33,7 +33,7 @@ SITES = {
 		name="Shasta", dem=["shasta-w-dem.tif", "shasta-e-dem.tif"], lakes="shasta-lakes.geojson",
 		# The two ends of the dam's crest, read off the survey (lon, lat).
 		ends=[(-122.42353, 40.72039), (-122.41618, 40.71585)],
-		pool=325.2, crest=328.6, river=177.5, water=311.6, base=174.0, cell=30, near=1440, mid=8100, steps=(15, 45, 90),
+		bulge=0.237, pool=325.2, crest=328.6, river=177.5, water=311.6, base=174.0, cell=30, near=1440, mid=8100, steps=(15, 45, 90),
 		ponds=[dict(level=366.4, name="Whiskeytown Lake")],
 	),
 	"FOL": dict(
@@ -236,6 +236,7 @@ def build(sid, S, rating):
 	want = cap * (1 - np.exp(-1.15 * oc * slope[::q, ::q] / cap))
 	# The old river beds: down the middle of every arm, always falling toward the dam.
 	taken = np.full(wc.shape, False)
+	arms = []
 	for _ in range(60):
 		_, _, dt = nearest(taken) if taken.any() else (0, 0, np.full(wc.shape, 1e9))
 		cand = np.where(wc & (dt * 60 > 900) & np.isfinite(along), reach, -1)
@@ -246,6 +247,13 @@ def build(sid, S, rating):
 		while k >= 0:
 			path.append(k)
 			k = prev[k]
+		fresh = [k for k in path if not taken.ravel()[k]]
+		if len(fresh) * 60 > 3600 and len(arms) < 5:
+			# A main arm: its river shows on the bare bed when the lake is low.
+			line = np.array([(xc[k % wc.shape[1]], yc[k // wc.shape[1]]) for k in path[:len(fresh) + 1]], float)
+			for _k in range(4):
+				line[1:-1] = (line[:-2] + 2 * line[1:-1] + line[2:]) / 4
+			arms.append(line[::2])
 		low = 0.0
 		for k in path:
 			r, c = divmod(k, wc.shape[1])
@@ -363,10 +371,10 @@ def build(sid, S, rating):
 	meta = dict(
 		id=sid, name=S["name"], source="USGS 3DEP elevation and National Hydrography Dataset (public domain)",
 		estimated="lake bed below %.1f m" % water, lon=round(lon0, 6), lat=round(lat0, 6), unit=unit,
-		pool=pool, crest=S["crest"], river=S["river"], surveyedWater=water, halfCrest=round(float(hw), 1),
+		pool=pool, crest=S["crest"], river=S["river"], surveyedWater=water, halfCrest=round(float(hw), 1), **({"bulge": S["bulge"]} if "bulge" in S else {}),
 		up=[round(float(v), 5) for v in up], areaKm2=round(area / 1e6, 1), grids=grids,
 		levels=[[round(float(levels[k]), 1), round(float(store[k] / full), 5)] for k in dict.fromkeys(pick) if levels[k] < pool - 1] + [[pool, 1]],
-		course=[[int(round(v)) for v in p[:2]] + [round(float(p[2]), 1)] for p in course[::2]], ponds=ponds, outline=outline, outlineUnit=2,
+		course=[[int(round(v)) for v in p[:2]] + [round(float(p[2]), 1)] for p in course[::2]], arms=[np.round(a).astype(int).ravel().tolist() for a in arms], ponds=ponds, outline=outline, outlineUnit=2,
 	)
 	with open(os.path.join(OUT, f"{sid}.json"), "w") as fh:
 		json.dump(meta, fh, separators=(",", ":"))

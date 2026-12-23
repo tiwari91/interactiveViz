@@ -208,6 +208,10 @@ const FRAG = `
 		vec3 shelf = mix(vec3(0.014, 0.046, 0.05), vec3(0.038, 0.056, 0.045), silt);
 		vec3 own = mix(shelf, deep, 1.0 - exp(-max(depth, 0.0) * mix(3.4, 2.2, silt)));
 		own *= 0.84 + 0.25 * (slow.b - 0.5) + 0.34 * gust;
+		#ifdef REAL
+			// Over a wide deep lake seen from above there is little else to see: a little more light comes back out of it.
+			own *= vec3(1.55, 1.8, 1.75);
+		#endif
 		vec3 bed = uSand * vec3(0.36, 0.35, 0.31) * (0.7 + 0.6 * grain.b);
 		vec3 body = (own * (1.0 - through) + bed * through) * light;
 		body = mix(body, vTint, uTintMix * smoothstep(45.0, 220.0, gDist));

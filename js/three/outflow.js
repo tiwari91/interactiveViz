@@ -455,18 +455,19 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	// Where a mapped main river starts at a dam (the American at Folsom, the Stanislaus at New
 	// Melones, the Yuba a little below New Bullards Bar), the dam's outflow is that river: it eases
 	// onto the mapped course and ends on it, instead of running down the valley beside it as a second one.
-	function ontoOwnStem(toe, own) {
+	function ontoOwnStem(toe, own, lead) {
 		const line = stems.find((l) => STEM_DAM[l.name] === own.r.id);
 		if (!line) return null;
+		const start = lead ? lead[lead.length - 1] : toe;
 		let at = 0;
 		let bd = Infinity;
 		line.forEach((p, i) => {
-			const d = Math.hypot(p[0] - toe[0], p[1] - toe[1]);
+			const d = Math.hypot(p[0] - start[0], p[1] - start[1]);
 			if (d < bd) [ bd, at ] = [ d, i ];
 		});
-		if (bd > 3) return null;
-		const [ ox, oz ] = [ toe[0] - line[at][0], toe[1] - line[at][1] ];
-		const pts = [ toe ];
+		if (bd > (lead ? 6 : 3)) return null;
+		const [ ox, oz ] = [ start[0] - line[at][0], start[1] - line[at][1] ];
+		const pts = lead ? lead.slice() : [ toe ];
 		let run = 0;
 		for (let i = at + 1; i < line.length && run < 11; i++) {
 			const seg = Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
@@ -480,6 +481,41 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			run += seg;
 		}
 		return pts.length > 12 ? pts : null;
+	}
+	// The first reach of a dam's river lies on the floor of the canyon carved below the dam. Where a
+	// route leaves that floor (the mapped river or the lowest ground of the coarse grid lies beside the
+	// canyon) it would climb the canyon's side, so it is traced again from the canyon's lower end.
+	function throughCanyon(toe, own, pts) {
+		const from = own.u0 - own.toLocal(...toe)[0];
+		const to = own.canyon * 0.72;
+		if (to - from < 2) return pts;
+		let off = 0;
+		let low = Infinity;
+		let climb = 0;
+		let run = 0;
+		for (let i = 0; i < pts.length && run < own.canyon * 1.5; i++) {
+			if (i) run += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+			const [ u, v ] = own.toLocal(...pts[i]);
+			const d = own.u0 - u;
+			if (d > 0 && d < to) off = Math.max(off, Math.abs(v - own.midAt(d)));
+			const g = ground2(...pts[i]);
+			climb = Math.max(climb, g - low);
+			low = Math.min(low, g);
+		}
+		if (off < own.floorHalf * 0.7 && climb < 0.3 && run >= Math.min(8, own.canyon * 0.7)) return pts;
+		const lead = [];
+		const v0 = own.toLocal(...toe)[1] - own.midAt(from);
+		for (let d = from; d <= to; d += router.STEP) {
+			const p = own.toWorld(own.u0 - d, own.midAt(d) + v0 * (1 - smooth(from, from + 2, d)));
+			if (lakeAt(...p, own, 1.05)) return pts;
+			lead.push(p);
+		}
+		const stem = ontoOwnStem(toe, own, lead);
+		if (stem) return stem;
+		const [ a, b ] = [ lead[lead.length - 4] ?? lead[0], lead[lead.length - 1] ];
+		const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+		const rest = router.downhill(b, [ (b[0] - a[0]) / l, (b[1] - a[1]) / l ], 24 + own.Lu * 2.4, { avoid: own });
+		return onward([ ...lead, ...rest.slice(1) ], own);
 	}
 	function upValley(own, maxLen) {
 		let u = 0;
@@ -651,7 +687,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		const fromU = info.routeU ?? info.toeU;
 		const toe = fromU <= b.dam.u - 0.6 ? from : b.toWorld(b.dam.u - 0.6, b.toLocal(...from)[1]);
 		const raw0 = router.downhill(toe, [ -b.eu[0], -b.eu[1] ], 24 + b.Lu * 2.4, { avoid: b });
-		const pts = ontoOwnStem(toe, b) ?? onward(raw0, b);
+		const pts = throughCanyon(toe, b, ontoOwnStem(toe, b) ?? onward(raw0, b));
 		let seq = router.drape(pts);
 		// The river itself leaves from the foot of the face as it shows, running straight (never
 		// below where it starts) to where the search began.
@@ -688,6 +724,24 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 				if ((ax * bx + az * bz) / ((Math.hypot(ax, az) * Math.hypot(bx, bz)) || 1) > -0.34) seq.push([ hit.p[0], Math.min(last[1], hit.p[1]), hit.p[2] ]);
 				joins[di] = list[hit.di].r.id;
 				break;
+			}
+		}
+		// One that stops just short of another dam's river, below that dam, runs on into it.
+		if (!joins[di] && seq.length > 6) {
+			const [ ex, , ez ] = seq[seq.length - 1];
+			const [ px, , pz ] = seq[seq.length - 5];
+			let near = null;
+			for (const pts of trunk.values()) {
+				for (const t of pts) {
+					const d = Math.hypot(t.p[0] - ex, t.p[2] - ez);
+					if (d > 3.5 || (near && d >= near.d) || (t.p[0] - ex) * (ex - px) + (t.p[2] - ez) * (ez - pz) < 0) continue;
+					const o = list[t.di];
+					if (o.toLocal(ex, ez)[0] < o.dam.u) near = { ...t, d };
+				}
+			}
+			if (near) {
+				seq.push([ near.p[0], Math.min(seq[seq.length - 1][1], near.p[1]), near.p[2] ]);
+				joins[di] = list[near.di].r.id;
 			}
 		}
 		// The traced course follows the elevation grid cell by cell: smooth it at that scale (and blend

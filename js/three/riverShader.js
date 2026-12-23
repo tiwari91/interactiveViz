@@ -11,11 +11,11 @@ const EDGE = 0.6;
 export const BANK = 1.45;
 
 // Half-width of the water for a release, by kind of strip (outflow, inflow, chute, main river).
-export const widthFor = (kind, rel) => (kind === 0 ? 0.38 + 0.8 * rel : kind === 1 ? 0.3 + 0.25 * rel : kind === 2 ? 1 : 0.7 + 0.9 * rel);
+export const widthFor = (kind, rel) => (kind === 0 ? 0.2 + 0.98 * rel : kind === 1 ? 0.3 + 0.25 * rel : kind === 2 ? 1 : 0.7 + 0.9 * rel);
 
 const WIDTH_GLSL = `
 	float widthFor(float kind, float rel) {
-		return kind < 0.5 ? 0.38 + 0.8 * rel : kind < 1.5 ? 0.3 + 0.25 * rel : kind < 2.5 ? 1.0 : 0.7 + 0.9 * rel;
+		return kind < 0.5 ? 0.2 + 0.98 * rel : kind < 1.5 ? 0.3 + 0.25 * rel : kind < 2.5 ? 1.0 : 0.7 + 0.9 * rel;
 	}
 	// How full the channel is, 0..1: the level at which the water is as wide as the release makes it.
 	float stageOf(float kind, float rel) {
@@ -219,7 +219,13 @@ const FRAG = `
 		float swap = abs(1.0 - 2.0 * t0);
 		vec2 m0 = flowUv - vec2(speed * CYCLE * (t0 - 0.5), 0.0);
 		vec2 m1 = flowUv - vec2(speed * CYCLE * (t1 - 0.5), 0.0) + vec2(3.7, 1.3);
-		float churn = kind < 0.5 ? exp(-gAlong / (0.7 + 2.6 * rel)) * smoothstep(0.02, 0.3, rel) : 0.0;
+		// Below a dam the water boils where it lands, over a length of a river's width or so; from
+		// there the current carries the foam on in a few long lines, with clear dark water between.
+		float wide = max(gHalf * ${EDGE.toFixed(2)}, 0.15);
+		float tail = kind < 0.5 ? smoothstep(0.02, 0.35, rel) : 0.0;
+		float reach = gAlong / wide + (gN2.b - 0.5) * 1.4 + 1.1 * abs(s - gThread);
+		float churn = tail * (1.0 - smoothstep(0.5, 1.6 + 1.6 * rel, reach));
+		float wake = tail * exp(-max(gAlong / wide - 1.0, 0.0) / (1.6 + 2.6 * rel)) * mid;
 		// Ripples: long and glassy in the pools, short and steep where the river works.
 		float rough = 0.05 + 0.13 * riffle + 0.25 * drop + 0.3 * churn + 0.08 * rel;
 		#ifdef HIGH
@@ -259,10 +265,14 @@ const FRAG = `
 
 		// ---- White water. How much of the surface is white, then the lace of the foam itself.
 		float shallow = 1.0 - smoothstep(0.04, 0.4, depth / max(full, 0.15));
-		float white = riffle * (0.08 + 0.3 * rel) * (0.45 + 0.9 * shallow) + drop * (0.62 + 0.25 * rel) + churn * (0.72 + 0.25 * rel) * (0.7 + 0.3 * mid);
+		float white = riffle * (0.08 + 0.3 * rel) * (0.45 + 0.9 * shallow) + drop * (0.62 + 0.25 * rel) + churn * (0.5 + 0.3 * rel) * (0.5 + 0.5 * mid);
 		// Threads of foam that drift on from it down the current.
 		float threads = smoothstep(0.6, 0.95, texture2D(uNoise, vec2(m0.x * 0.13, x * 0.7 + gN1.r * 0.3)).a);
-		white += threads * (0.03 + 0.1 * rel + 0.34 * exp(-gAlong / (1.5 + 5.0 * rel)) * step(kind, 0.5)) * mid;
+		white += threads * (0.02 + 0.07 * rel) * mid;
+		float weave = texture2D(uNoise, vec2(gAlong * 0.05 - uTime * 0.012, 0.83)).r - 0.5;
+		float line0 = texture2D(uNoise, vec2(m0.x * 0.055, x / wide * 0.21 + weave * 0.22)).b;
+		float line1 = texture2D(uNoise, vec2(m1.x * 0.055, x / wide * 0.21 + weave * 0.22)).b;
+		white += wake * smoothstep(0.52, 0.72, mix(line0, line1, swap)) * (0.5 + 0.2 * rel);
 		white += (1.0 - smoothstep(0.0, 0.04 + 0.02 * rel, d)) * (0.06 + 0.35 * riffle);
 		// It boils up in patches that ride down with the water.
 		float boil = mix(texture2D(uNoise, m0 * vec2(0.24, 0.4)).r, texture2D(uNoise, m1 * vec2(0.24, 0.4)).r, swap);
@@ -273,7 +283,7 @@ const FRAG = `
 		white += runOut * (0.3 + 0.35 * boil) * smoothstep(0.0, 0.3, d);
 		white = clamp(white, 0.0, 0.92);
 		if (white > 0.015) {
-			vec2 fs = mix(vec2(0.95, 1.7), vec2(0.3, 2.3), chute);
+			vec2 fs = mix(vec2(0.55, 1.8), vec2(0.3, 2.3), chute);
 			vec4 f0 = texture2D(uNoise, m0 * fs);
 			vec4 f1 = texture2D(uNoise, m1 * fs);
 			float lace = mix(f0.g, f1.g, swap);
@@ -317,10 +327,13 @@ const FRAG = `
 		// Soil and roots in the cut bank, then grass that thins into the land.
 		vec4 tuft = texture2D(uNoise, vWorld.xz * 0.55 + 0.11);
 		vec3 soil = vec3(0.13, 0.095, 0.06) * (0.6 + 0.8 * grain.b);
-		ground = mix(ground, soil, outside * 0.8);
+		// (between canyon walls the bank is the wall's own broken rock instead, with hardly any grass)
+		float hill = mix(vSky.z, vSky.w, smoothstep(-0.1, 0.1, side));
+		float rocky = smoothstep(0.32, 0.62, hill + (tuft.g - 0.5) * 0.25) * (1.0 - step(2.5, kind));
+		ground = mix(ground, mix(soil, stoneC * vec3(0.85, 0.82, 0.8), rocky), outside * 0.8);
 		float grassy = smoothstep(0.42, 0.6, tuft.b * 0.45 + tuft.r * 0.35 + 0.3 * smoothstep(-0.05, -0.6, z) + 0.12 * smoothstep(0.12, 0.4, up));
-		vec3 green = mix(vec3(0.05, 0.075, 0.022), vec3(0.16, 0.135, 0.05), uDryG * 0.75) * (0.5 + 1.0 * tuft.b);
-		ground = mix(ground, green, grassy * smoothstep(0.1, 0.35, up) * (0.25 + 0.75 * outside));
+		vec3 green = mix(vec3(0.045, 0.06, 0.024), vec3(0.15, 0.128, 0.062), uDryG * 0.75) * (0.5 + 1.0 * tuft.b);
+		ground = mix(ground, green, grassy * smoothstep(0.1, 0.35, up) * (0.25 + 0.75 * outside) * (1.0 - 0.9 * rocky));
 		ground *= landLight(bankN, shade);
 		// Dry run-out below a spillway: a stony bed that wets as the spill starts.
 		float dryRun = runOut * (1.0 - smoothstep(0.02, 0.2, rel));
@@ -330,7 +343,7 @@ const FRAG = `
 		// ---- Where the strip ends and the land begins
 		float rim = 1.0 - abs(side);
 		float thin = smoothstep(0.02, 0.36, rim + (tuft.r - 0.5) * 0.3);
-		float margin = mix(thin * (0.35 + 0.65 * grassy), 1.0, smoothstep(-0.5, -0.12, z));
+		float margin = mix(thin * (0.35 + 0.65 * grassy) * (1.0 - rocky), 1.0, smoothstep(mix(-0.5, -0.3, rocky), -0.12, z + (tuft.b - 0.5) * 0.25 * rocky));
 		margin *= smoothstep(0.0, 0.08, rim);
 		float edge = mix(mix(margin, 1.0, wet), 1.0 - smoothstep(0.97, 1.0, abs(side)), lined);
 		// The river that joins another gives way to the bigger one's current.

@@ -14,7 +14,7 @@ const VERT = `
 	varying float vSeed;
 	varying float vDist;
 	float widthFor(float kind, float rel) {
-		return kind < 0.5 ? 0.38 + 0.8 * rel : kind < 1.5 ? 0.3 + 0.25 * rel : 0.7 + 0.9 * rel;
+		return kind < 0.5 ? 0.2 + 0.98 * rel : kind < 1.5 ? 0.3 + 0.25 * rel : 0.7 + 0.9 * rel;
 	}
 	void main() {
 		float rel = uRelease[int(aBed.x + 0.5)];
@@ -91,9 +91,9 @@ export function createRiverRocks(THREE, strips, { dams, release, shared, texture
 				const z = st.centre[i][2] + sz * side * half - sx * slip;
 				if (inLake(x, z)) continue;
 				const y = st.sample(x, z, st.centre[i][1]) + 0.03;
-				const size = (0.02 + 0.062 * Math.pow(g(4), 2.4)) * Math.min(1, 0.45 + half / (full * 1.2)) * (1 + 0.5 * rapid);
+				const size = (0.013 + 0.05 * Math.pow(g(4), 3.6)) * Math.min(1, 0.45 + half / (full * 1.2)) * (1 + 0.4 * rapid);
 				rocks.push({ x, y, z, size, turn: g(5) * 6.28, tone: g(6) });
-				if (t < 0.95 && size > 0.03) wakes.push({ x, y, z, size, dx: sz, dz: -sx, seed: g(7), dam: st.dam, kind: st.kind, bed: 1 - t * t });
+				if (t < 0.95 && size > 0.022) wakes.push({ x, y, z, size, dx: sz, dz: -sx, seed: g(7), dam: st.dam, kind: st.kind, bed: 1 - t * t });
 			}
 		}
 	}

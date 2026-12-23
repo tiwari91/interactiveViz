@@ -219,6 +219,69 @@ function fadeByDistance(mat, near, far, ease = true) {
 	return mat;
 }
 
+// A boulder: a ball cut by a few planes, whose edges the river has worn round, with shallow dents.
+// Vertices are shared, so it shades smoothly.
+function stone(THREE, seed, detail) {
+	const rnd = randomFrom(seed * 977 + 13);
+	const cuts = Array.from({ length: 9 }, () => {
+		const y = rnd() * 2 - 1;
+		const a = rnd() * Math.PI * 2;
+		const h = Math.sqrt(1 - y * y);
+		return [ Math.cos(a) * h, y, Math.sin(a) * h, 0.62 + 0.3 * rnd() ];
+	});
+	const ball = new THREE.IcosahedronGeometry(1, detail).attributes.position;
+	const at = new Map();
+	const pos = [];
+	const index = [];
+	for (let i = 0; i < ball.count; i++) {
+		const n = [ ball.getX(i), ball.getY(i), ball.getZ(i) ];
+		const key = n.map((x) => Math.round(x * 1000)).join();
+		if (!at.has(key)) {
+			at.set(key, pos.length / 3);
+			let sum = 1;
+			for (const [ x, y, z, d ] of cuts) sum += Math.pow(Math.max(0, (n[0] * x + n[1] * y + n[2] * z) / d), 10);
+			const len = Math.pow(sum, -0.1) * (1 + 0.07 * Math.sin(n[0] * 5.1 + seed) * Math.sin(n[1] * 4.3 + 1) + 0.05 * Math.sin(n[2] * 7.7 + seed * 2));
+			pos.push(n[0] * len * 1.25, n[1] * len * 0.85, n[2] * len);
+		}
+		index.push(at.get(key));
+	}
+	const g = new THREE.BufferGeometry();
+	g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+	g.setIndex(index);
+	g.computeVertexNormals();
+	return g;
+}
+
+// Photographed rock on the three upright planes, and (river boulders) a dark wet band where the
+// water washes them, with a pale dry line of silt over it.
+function rockShader(mat, photo, scale, wet) {
+	if (!photo) return mat;
+	const before = mat.onBeforeCompile;
+	mat.onBeforeCompile = (sh, renderer) => {
+		before.call(mat, sh, renderer);
+		sh.uniforms.u_cliff = photo.u_cliff;
+		sh.uniforms.uTex = photo.uTex;
+		sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vRockP;\nvarying vec3 vRockN;\nvarying float vRockUp;")
+			.replace("#include <project_vertex>", `#include <project_vertex>
+			vec4 rockAt = instanceMatrix * vec4(position, 1.0);
+			vRockP = rockAt.xyz;
+			vRockN = mat3(instanceMatrix) * normal;
+			vRockUp = (rockAt.y - instanceMatrix[3].y) / length(instanceMatrix[1].xyz);`);
+		sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vRockP;\nvarying vec3 vRockN;\nvarying float vRockUp;\nuniform sampler2D u_cliff;\nuniform float uTex;")
+			.replace("#include <color_fragment>", `#include <color_fragment>
+			vec3 rockW = pow(abs(normalize(vRockN)), vec3(4.0));
+			rockW /= rockW.x + rockW.y + rockW.z;
+			vec3 rockQ = vRockP * ${scale.toFixed(1)};
+			vec3 rockC = texture2D(u_cliff, rockQ.zy).rgb * rockW.x + texture2D(u_cliff, rockQ.xz).rgb * rockW.y + texture2D(u_cliff, rockQ.xy).rgb * rockW.z;
+			float rockL = dot(rockC, vec3(0.35, 0.5, 0.15));
+			diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(rockL), rockC, 0.45) * 3.6, uTex);
+			${wet ? "float rockWet = 1.0 - smoothstep(0.1, 0.24, vRockUp + (rockL - 0.25) * 0.5);\ndiffuseColor.rgb *= mix(1.0, 0.34, rockWet) * (1.0 + 0.25 * smoothstep(0.24, 0.6, vRockUp));" : ""}`)
+			.replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\n${wet ? "roughnessFactor = mix(roughnessFactor, 0.3, rockWet);" : ""}`);
+	};
+	mat.customProgramCacheKey = () => `rock${scale}${wet}`;
+	return mat;
+}
+
 const smoothstep = (a, b, x) => {
 	const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 	return t * t * (3 - 2 * t);
@@ -233,7 +296,7 @@ const randomFrom = (seed0) => {
 };
 const SIZE = 0.19; // world size of a tree against its mesh
 
-export function createRiparian(THREE, outflow, router, basins, world, quality, drawnGround = null) {
+export function createRiparian(THREE, outflow, router, basins, world, quality, drawnGround = null, photo = null) {
 	const high = quality === "high";
 	const [ FADE_NEAR, FADE_FAR ] = high ? FADE.high : FADE.low;
 	// World units across one cell of trees: bigger on Low, which has few trees but feels every draw.
@@ -247,7 +310,8 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 	const rnd = randomFrom(11);
 
 	const treeMat = fadeByDistance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }), FADE_NEAR, FADE_FAR);
-	const rockMat = fadeByDistance(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }), FADE_NEAR, FADE_FAR);
+	const rockMat = fadeByDistance(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: !high }), FADE_NEAR, FADE_FAR);
+	if (high) rockShader(rockMat, photo, 4, false);
 	// Close up on High quality the crowns are made of leaf cards; Low keeps the plain solid ones.
 	const leafMat = high ? fadeByDistance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, map: foliageTexture(THREE), alphaTest: 0.38, side: THREE.DoubleSide }), FADE_NEAR, FADE_FAR) : treeMat;
 	if (high) leafyShader(leafMat);
@@ -257,23 +321,14 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 		lobes: [ [ 0, 0.68, 0, 0.36 ], [ 0.24, 0.56, 0.1, 0.27 ], [ -0.2, 0.6, -0.14, 0.29 ], [ 0.05, 0.92, -0.06, 0.25 ], [ -0.1, 0.52, 0.22, 0.24 ], [ 0.17, 0.76, -0.2, 0.23 ], [ -0.22, 0.82, 0.12, 0.22 ] ],
 		trunk: [ [ 0.05, 0.03, 0.6, bark ] ], crown: linear(0x4d6a34), seed: 1,
 	});
-	const boulderMat = fadeByDistance(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, flatShading: true }), 40, 60, false);
+	const boulderMat = rockShader(fadeByDistance(new THREE.MeshStandardMaterial({ roughness: 0.82 }), 40, 60, false), photo, 7, true);
 	const broadPlain = plainCrown(THREE, 0x4d6a34, 0.64, 0.42, 0.42);
-	const rock = jitter(new THREE.DodecahedronGeometry(0.28, 0), 0.36, 71);
+	const rock = high ? stone(THREE, 5, 1) : jitter(new THREE.DodecahedronGeometry(0.28, 0), 0.36, 71);
+	if (high) rock.scale(0.27, 0.27, 0.27);
 	rock.scale(1.18, 0.68, 0.96);
 	rock.computeVertexNormals();
-	// River boulders: worn rounder, bleached on top, dark where the water keeps them wet.
-	const boulder = jitter(new THREE.IcosahedronGeometry(1, 1), 0.34, 23);
-	boulder.scale(1.15, 0.8, 0.95);
-	{
-		const p = boulder.attributes.position;
-		const cols = new Float32Array(p.count * 3);
-		for (let i = 0; i < p.count; i++) {
-			const v = 0.3 + 0.7 * smoothstep(0.0, 0.35, p.getY(i));
-			cols.set([ v, v, v * 0.97 ], i * 3);
-		}
-		boulder.setAttribute("color", new THREE.BufferAttribute(cols, 3));
-	}
+	// River boulders: broken faces worn round by the water.
+	const boulder = stone(THREE, 2, 2);
 	// Soft contact shadow under every tree on Low quality, which has no shadow map.
 	const blobTex = (() => {
 		const c = document.createElement("canvas");
@@ -581,9 +636,11 @@ export function createRiparian(THREE, outflow, router, basins, world, quality, d
 			counts.rock++;
 		}
 		for (const b of cell.boulders) {
-			e.set((b.tone - 0.5) * 0.5, b.turn, (0.5 - b.tone) * 0.4);
-			m4.compose(v.set(b.x, b.y, b.z), q.setFromEuler(e), s.setScalar(b.size));
-			add("boulder", c.setHSL(0.08 + 0.03 * b.tone, 0.09, 0.15 + 0.16 * b.tone));
+			e.set((b.tone - 0.5) * 0.9, b.turn, (0.5 - b.tone) * 0.7);
+			// Partly sunk in the bed, some of them nearly awash.
+			const sunk = 0.12 + 0.4 * ((b.tone * 7.31) % 1);
+			m4.compose(v.set(b.x, b.y - sunk * b.size * 0.8, b.z), q.setFromEuler(e), s.set(b.size, b.size * (0.7 + 0.5 * ((b.tone * 3.7) % 1)), b.size * (0.75 + 0.5 * ((b.turn * 5.3) % 1))));
+			add("boulder", c.setHSL(0.07 + 0.03 * b.tone, 0.1, 0.13 + 0.13 * b.tone));
 		}
 		for (const [ x, z, t ] of cell.tufts) {
 			if (openGround(x, z) === null) continue;

@@ -127,7 +127,7 @@ const FRAG = `
 		return z + (gN2.g - 0.5) * 0.7 * smoothstep(0.15, 0.6, t) * (1.0 - smoothstep(0.95, 1.25, t));
 	}
 	vec3 landLight(vec3 n, float shade) {
-		vec3 amb = mix(uSkyHorizon, uSkyTop, 0.45) * mix(0.42, 0.9, uNight) * (0.75 + 0.25 * n.y);
+		vec3 amb = mix(uSkyHorizon, uSkyTop, 0.45) * mix(0.5, 1.3, uNight) * (0.75 + 0.25 * n.y);
 		return amb + uSunColor * mix(1.5, 0.95, uNight) * max(dot(n, uSunDir), 0.0) * shade;
 	}
 
@@ -227,7 +227,7 @@ const FRAG = `
 		vec2 sl = alongDir * slope.x + vSky.xy * slope.y;
 		vec3 n = normalize(vec3(-sl.x, 1.0, -sl.y));
 		float ndv = max(dot(n, V), 0.02);
-		float fres = 0.022 + 0.978 * pow(1.0 - ndv, 5.0);
+		float fres = 0.022 + 0.978 * pow(1.0 - ndv, 4.6);
 		vec3 R = reflect(-V, n);
 		vec3 sky = mix(uSkyHorizon, uSkyTop, pow(clamp(R.y, 0.0, 1.0), 0.6));
 		// The valley sides stand in the reflection, up to their own height.

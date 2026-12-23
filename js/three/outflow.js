@@ -7,35 +7,49 @@ import { createRouter, stripGeometry, placeStrip, smoothCourse, KIND, ACROSS, CL
 import { stemLines, STEM_DAM, STEM_REACH } from "./mainRivers.js";
 import { BANK, riverMaterial, widthFor } from "./riverShader.js";
 
+// Spray: thrown up low where falling water lands, then drifting off down the river as it thins.
 const MIST_VERT = `
 	attribute vec3 aBase;
-	attribute float aDam;
+	attribute vec2 aDam; // dam, 1 at the foot of its spillway (0 at the outlet)
 	attribute vec3 aSeed;
+	attribute vec3 aDown; // downstream (x, z), half width of the falling water
 	uniform float uTime;
 	uniform float uMist[DAMS];
-	uniform float uPx;
+	uniform float uSpray[DAMS];
+	uniform float uPixel;
 	varying float vA;
+	varying vec3 vSeed;
 	void main() {
-		int k = int(aDam + 0.5);
-		float m = uMist[k];
-		float surge = smoothstep(0.6, 1.3, m);
-		float t = fract(uTime * (0.18 + 0.16 * aSeed.z + 0.1 * surge) + aSeed.x);
-		float spread = (0.45 + t) * (1.0 + 0.85 * surge);
-		vec3 p = aBase + vec3((aSeed.y - 0.5) * 2.0 * spread, t * (0.85 + 2.6 * m + 1.8 * surge), (aSeed.z - 0.5) * 2.0 * spread);
+		int k = int(aDam.x + 0.5);
+		float m = aDam.y > 0.5 ? uSpray[k] : uMist[k] * 0.45;
+		float t = fract(uTime * (0.09 + 0.07 * aSeed.z) + aSeed.x);
+		vec2 side = vec2(-aDown.y, aDown.x);
+		float out0 = 0.12 + t * (0.5 + 1.1 * m) * (0.5 + 0.8 * aSeed.z);
+		vec3 p = aBase;
+		p.xz += aDown.xy * out0 + side * (aSeed.y - 0.5) * 2.0 * aDown.z * (0.8 + 0.7 * t);
+		p.y += 0.08 + (0.25 + 0.85 * m) * aSeed.z * (1.0 - (1.0 - t) * (1.0 - t));
 		vec4 mv = modelViewMatrix * vec4(p, 1.0);
-		vA = min(1.0, (0.28 + 0.78 * m) * sin(3.14159 * t)) * step(0.02, m);
-		gl_PointSize = min(64.0, uPx * (0.65 + 1.55 * m + 0.7 * surge) * (0.5 + t) * 400.0 / -mv.z);
+		vA = m * smoothstep(0.0, 0.12, t) * (1.0 - t) * smoothstep(0.02, 0.1, m) * (1.0 - smoothstep(60.0, 140.0, -mv.z));
+		vSeed = aSeed;
+		gl_PointSize = vA > 0.004 ? min(240.0, (0.28 + 0.75 * t) * (0.6 + 0.6 * m) / max(1e-6, uPixel * -mv.z)) : 0.0;
 		gl_Position = projectionMatrix * mv;
 	}`;
 
 const MIST_FRAG = `
 	uniform vec3 uColor;
+	uniform sampler2D uNoise;
+	uniform float uTime;
 	varying float vA;
+	varying vec3 vSeed;
 	void main() {
 		vec2 c = gl_PointCoord - 0.5;
+		// A torn wisp rather than a ball: wider than high, eaten into by noise that keeps rolling over.
+		c = vec2(c.x + 0.35 * c.y * (vSeed.y - 0.5), c.y * 1.6);
 		float d = dot(c, c) * 4.0;
-		if (d > 1.0 || vA < 0.01) discard;
-		gl_FragColor = vec4(uColor, (1.0 - d) * (1.0 - d) * vA * 0.3);
+		if (d > 1.0 || vA < 0.004) discard;
+		float n = texture2D(uNoise, gl_PointCoord * 0.23 + vSeed.xy * 7.0 + vec2(uTime * 0.02, uTime * 0.035)).r;
+		float a = (1.0 - d) * smoothstep(0.32 + 0.3 * d, 0.85, n);
+		gl_FragColor = vec4(uColor, a * vA * 0.42);
 		#include <tonemapping_fragment>
 		#include <encodings_fragment>
 	}`;
@@ -1019,31 +1033,36 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	ribbon.frustumCulled = false;
 	ribbon.receiveShadow = quality === "high";
 
-	// Mist at each outlet and a billowing spray plume at the foot of active spillways.
-	const perDam = quality === "high" ? 32 : 12;
+	// Low spray where the outlet and the spillway water land.
+	const perDam = quality === "high" ? 40 : 12;
 	const mBase = [];
 	const mDam = [];
 	const mSeed = [];
+	const mDown = [];
 	list.forEach((b, di) => {
 		const info = dams.info.get(b.r.id);
 		for (let k = 0; k < perDam; k++) {
-			const at = k % 2 === 1 && info.spillBottom ? info.spillBottom : info.toePoint;
-			mBase.push(at[0], at[1] + 0.22, at[2]);
-			mDam.push(di);
+			const spillway = k % 5 < 3 && Boolean(info.spillBottom);
+			const at = spillway ? info.spillBottom : info.toePoint;
+			mBase.push(at[0], Math.max(at[1], ground2(at[0], at[2])), at[2]);
+			mDam.push(di, spillway ? 1 : 0);
 			mSeed.push(Math.random(), Math.random(), Math.random());
+			mDown.push(-b.eu[0], -b.eu[1], spillway ? 0.12 * info.halfWidth : 0.3 * scales[di]);
 		}
 	});
 	const mGeom = new THREE.BufferGeometry();
 	mGeom.setAttribute("position", new THREE.Float32BufferAttribute(mBase, 3));
 	mGeom.setAttribute("aBase", new THREE.Float32BufferAttribute(mBase, 3));
-	mGeom.setAttribute("aDam", new THREE.Float32BufferAttribute(mDam, 1));
+	mGeom.setAttribute("aDam", new THREE.Float32BufferAttribute(mDam, 2));
 	mGeom.setAttribute("aSeed", new THREE.Float32BufferAttribute(mSeed, 3));
+	mGeom.setAttribute("aDown", new THREE.Float32BufferAttribute(mDown, 3));
 	const mist = new Array(n).fill(0);
+	const spray = new Array(n).fill(0);
 	const px = { value: Math.min(window.devicePixelRatio || 1, 2) };
 	const mistMat = new THREE.ShaderMaterial({
 		vertexShader: MIST_VERT.replace(/DAMS/g, String(n)),
 		fragmentShader: MIST_FRAG,
-		uniforms: { uTime: shared.uTime, uMist: { value: mist }, uColor: { value: new THREE.Color(0xf4fbff) }, uPx: px },
+		uniforms: { uTime: shared.uTime, uMist: { value: mist }, uSpray: { value: spray }, uColor: { value: new THREE.Color(0xdfe8ec) }, uPixel: shared.uPixel, uNoise: textures.uNoise },
 		transparent: true,
 		depthWrite: false,
 	});
@@ -1308,6 +1327,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 				release[i] = outlet[i];
 				spill[i] = spillNow[i];
 				mist[i] = Math.min(1, outlet[i] * 0.75 + spillNow[i] * 0.9);
+				spray[i] = spillNow[i];
 			}
 		},
 		// How cured the land is this month (0 green, 1 golden): the banks' grass follows it part way.
@@ -1317,6 +1337,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		setNight(v) {
 			night.value = v;
 			lightOn.value = v;
+			mistMat.uniforms.uColor.value.set(v > 0.5 ? 0x4a5870 : 0xdfe8ec);
 			ribbonMat.uniforms.uWater.value.set(v > 0.5 ? 0x3f8fb8 : 0x2f7186);
 		},
 		state: () => list.map((b, i) => ({

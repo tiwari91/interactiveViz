@@ -10,6 +10,8 @@ import { createDams } from "./three/dams.js";
 import { createGaugeLinks } from "./three/gaugeLinks.js";
 import { createOutflow } from "./three/outflow.js";
 import { waterTextures } from "./three/waterTextures.js";
+import { createLakeBanks } from "./three/lakeBanks.js";
+import { createReflection } from "./three/lakeReflection.js";
 import { createRiparian } from "./three/riparian.js";
 import { createWildlife } from "./three/wildlife.js";
 import { loadShoreModels } from "./three/shoreModels.js";
@@ -122,7 +124,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		const shared = waterUniforms(THREE, ui.quality);
 		const waterTex = waterTextures(THREE, ui.quality, Math.min(8, terrain.detail.anisotropy));
 		const snow = createSnow(THREE, terrain.grid, { sunDir: shared.uSunDir, quality: ui.quality });
-		const lakes = createLakes(THREE, basins, shared);
+		const lakes = createLakes(THREE, basins, shared, waterTex);
 		const ocean = createOcean(THREE, shared);
 		const dams = createDams(THREE, data, basins, world, ui.quality);
 		const links = createGaugeLinks(THREE, data, world, basins);
@@ -202,6 +204,24 @@ export function createView3D(container, data, store, tooltip, audio) {
 			snow: [ snow.mesh ],
 		};
 		sc.scene.add(sky.mesh, weather.mesh, land);
+		const patches = terrain.group.children.filter((o) => o.isMesh && o.material.polygonOffset);
+		const banks = ui.quality === "high" && patches.length ? createLakeBanks(THREE, patches[0], basins, terrain.uniforms.uLevels, shared, waterTex) : null;
+		if (banks) terrain.group.add(banks.mesh);
+		// The lake in view mirrors the ground patches round the lakes and the dams.
+		const reflection = ui.quality === "high" ? createReflection(THREE, sc.renderer, sc.scene, lakes.mesh.material.uniforms, {
+			objects: [ ...patches, dams.mesh ], lights: [ sc.hemi, sc.sun ],
+		}) : null;
+		// The lake the picture is mostly of: the one nearest to where the camera looks, for its size.
+		function lakeInView() {
+			const t = sc.controls.target;
+			let best = null;
+			basins.basins.forEach((b, row) => {
+				const off = Math.hypot(b.cx - t.x, b.cz - t.z) - b.Lu;
+				if (!best || off < best.off) best = { off, row, b };
+			});
+			const p = sc.camera.position;
+			return best && { row: best.row, y: cur.levels[best.row] * vScale, dist: Math.max(0, Math.hypot(p.x - best.b.cx, p.y - cur.levels[best.row] * vScale, p.z - best.b.cz) - best.b.Lu) };
+		}
 		let vScale = 1;
 		const NEAR_EXAG = 1.6;
 		const scaleFor = (d) => {
@@ -288,6 +308,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			terrain.setDryness(state.dryness);
 			terrain.setGold(state.gold);
 			outflow.setGold(state.gold);
+			lakes.setGold(state.gold);
 			mainRivers.setFlow(1 - state.dryness);
 			wildlife.setLevels(state.levels, snap.visible);
 		}
@@ -980,6 +1001,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			}
 			riparian.update(sc.camera, groundAt(sc.camera.position.x, sc.camera.position.z));
 			wildlife.update(sc.camera, groundAt(sc.camera.position.x, sc.camera.position.z), vScale, shared.uTime.value, container.clientHeight);
+			banks?.update(sc.camera.position.distanceTo(sc.controls.target));
 			sc.updateSun();
 
 			// Ease toward the target month.
@@ -1045,6 +1067,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 				// WebGL scissor boxes count y up from the bottom.
 				const scissor = ([ x0, x1, y0, y1 ]) => sc.renderer.setScissor(x0, h - y1, x1 - x0, y1 - y0);
 				sc.renderer.setScissorTest(true);
+				// (Two months at once have two water levels: the split shows the plainer reflection.)
+				reflection?.update(sc.camera, null, "");
 				const left = snapshot(ui.compareIndex);
 				applyState(left, left);
 				outflow.useCompare(left.outlet);
@@ -1057,6 +1081,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				sc.renderer.setScissorTest(false);
 			} else {
 				applyState(cur, target);
+				reflection?.update(sc.camera, lakeInView(), [ skyName(), store.get().dateIndex, Math.round(cur.dryness * 50), Math.round(cur.gold * 50) ].join("/"));
 				sc.renderer.render(sc.scene, sc.camera);
 			}
 			north[0].copy(sc.controls.target).project(sc.camera);
@@ -1864,6 +1889,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 				snow.dispose();
 				unsub();
 				ro.disconnect();
+				reflection?.dispose();
 				sc.disposeEnv();
 				sc.renderer.dispose();
 				sc.renderer.forceContextLoss();

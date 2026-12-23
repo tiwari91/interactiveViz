@@ -184,12 +184,12 @@ const FRAG = `
 		// Looking down into it: the bed near the edge, then the water's own colour. Rivers and bare
 		// banks keep a low lake browner, most of all in its shallows.
 		float silt = clamp(0.12 + 0.75 * drawn + (slow.g - 0.5) * 0.25, 0.0, 1.0);
-		vec3 through = exp(-max(depth, 0.0) * mix(vec3(7.0, 3.4, 4.4), vec3(9.0, 7.0, 10.0), silt));
+		vec3 through = exp(-max(depth, 0.0) * mix(vec3(22.0, 12.0, 15.0), vec3(26.0, 21.0, 28.0), silt) * (0.6 + 0.9 * grain.g));
 		vec3 deep = mix(vec3(0.007, 0.034, 0.05), vec3(0.021, 0.048, 0.05), silt);
-		vec3 shelf = mix(vec3(0.03, 0.07, 0.055), vec3(0.075, 0.08, 0.045), silt);
-		vec3 own = mix(shelf, deep, 1.0 - exp(-max(depth, 0.0) * mix(2.2, 1.3, silt)));
+		vec3 shelf = mix(vec3(0.014, 0.046, 0.05), vec3(0.038, 0.056, 0.045), silt);
+		vec3 own = mix(shelf, deep, 1.0 - exp(-max(depth, 0.0) * mix(3.4, 2.2, silt)));
 		own *= 0.84 + 0.25 * (slow.b - 0.5) + 0.34 * gust;
-		vec3 bed = uSand * vec3(0.5, 0.45, 0.37) * (0.7 + 0.6 * grain.b);
+		vec3 bed = uSand * vec3(0.36, 0.35, 0.31) * (0.7 + 0.6 * grain.b);
 		vec3 body = (own * (1.0 - through) + bed * through) * light;
 		body = mix(body, vTint, uTintMix * smoothstep(45.0, 220.0, gDist));
 		vec3 col = mix(body, mirror, fres);

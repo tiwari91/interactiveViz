@@ -23,7 +23,7 @@ function palette(THREE) {
 		snow: c(0xf3f4f5),
 		// Exposed reservoir banks: the red-brown clay and weathered rock of Sierra foothill reservoirs
 		// (Shasta, Oroville, Folsom), not pale sand, which read as snow from above.
-		mineral: c(0xa68a6a), mineralBand: c(0x8f7558), mineralWet: c(0x5f5040),
+		mineral: c(0x9c8669), mineralBand: c(0x857059), mineralWet: c(0x5c5142),
 		cliff: c(0x7e7466),
 		neighbour: c(0x948e83), // scratch colour for land outside California
 	};
@@ -253,21 +253,30 @@ vec3 detailOf(sampler2D t, vec2 uv) { return texture2D(t, uv).rgb / max(textureL
 		}
 		// Creases and steep faces sit in shade; rounded tops catch light.
 		ground *= 1.0 - 0.2 * smoothstep(0.12, 0.42, slope) * (1.0 - gRock * 0.5);
-		// Exposed lake bed: subtle horizontal mineral waterline bands ("bathtub ring" strata).
+		// Exposed lake bed. Waves cut a small bench wherever the falling water rested for a while; no two
+		// are alike, each shows only along parts of the shore, and gullies and slumps break them up.
 		if (vBare > 0.05) {
-			float strata = sin(vLY * 22.0 + d2.g * 3.5) * 0.5 + 0.5;
-			float silt = mix(0.92, 1.06, strata) * mix(0.94, 1.05, gD1.r);
-			// Runoff gullies cut down the bare slope: thin dark rills, stretched downhill
-			// (along the slope's fall line, from the normal's horizontal part).
+			float wander = (texture2D(uDetail, vWPos.xz * 0.031 + 0.6).g - 0.5) * 0.9 + (d2.g - 0.5) * 0.35 + (gD1.g - 0.5) * 0.1;
+			float at = vLY * 3.6 + wander * 1.6 + sin(vLY * 5.3 + 1.0) * 0.5;
+			float id = floor(at);
+			float px = fwidth(vLY) * 3.6 + 1e-4;
+			float each = fract(sin(id * 12.99 + 4.1) * 437.58);
+			float here = smoothstep(0.42, 0.62, texture2D(uDetail, vWPos.xz * 0.047 + id * 0.37).g) * smoothstep(0.25, 0.75, each);
 			vec2 fall = normalize(vWN.xz + vec2(1e-4));
 			vec2 q = vec2(dot(vWPos.xz, vec2(-fall.y, fall.x)) * 2.6, dot(vWPos.xz, fall) * 0.35);
-			float rill = smoothstep(0.62, 0.9, texture2D(uDetail, q * 0.12 + 0.19).b) * smoothstep(0.08, 0.3, slope);
-			silt *= 1.0 - 0.28 * rill;
-			ground = mix(ground, ground * silt, smoothstep(0.05, 0.4, vBare) * 0.85);
-			// Damp ground just above the water this month: dark and wet at the edge, drying out
-			// upward into the pale bare bank. The band stays thin, so the exposed ring stays plain.
-			float damp = (1.0 - smoothstep(0.02, 0.2 + 0.12 * d2.g, vAbove)) * smoothstep(0.4, 0.9, vBare);
-			ground *= mix(vec3(1.0), vec3(0.5, 0.47, 0.45), damp);
+			float rill = smoothstep(0.6, 0.9, texture2D(uDetail, q * 0.12 + 0.19).b) * smoothstep(0.05, 0.25, slope);
+			float f = fract(at);
+			float bench = here * (1.0 - 0.8 * rill) * smoothstep(0.02, 0.1, slope) * (1.0 - smoothstep(0.12, 0.4, px));
+			float riser = smoothstep(0.0, 0.05 + px, f) * (1.0 - smoothstep(0.08, 0.2 + px, f));
+			float tread = smoothstep(0.16, 0.24, f) * (1.0 - smoothstep(0.3, 0.8, f));
+			// Clay, grey silt that settled where the water stood longest, and washed stones, in patches.
+			float silty = smoothstep(0.35, 0.7, texture2D(uDetail, vWPos.xz * 0.083 + 0.13).g * 0.7 + gD1.r * 0.3);
+			vec3 bed = mix(ground, vec3(dot(ground, vec3(0.34))) * vec3(1.1, 1.02, 0.9), 0.3 + 0.45 * silty);
+			bed *= mix(0.84, 1.12, gD1.r) * (1.0 - 0.34 * riser * bench) * (1.0 + 0.2 * tread * bench) * (1.0 - 0.26 * rill);
+			ground = mix(ground, bed, smoothstep(0.05, 0.4, vBare));
+			// Wet ground just above the water this month: a narrow dark band with an uneven upper edge.
+			float damp = (1.0 - smoothstep(0.03, 0.09 + 0.16 * gD1.g * d2.g, vAbove)) * smoothstep(0.4, 0.9, vBare);
+			ground *= mix(vec3(1.0), vec3(0.42, 0.41, 0.4), damp);
 		}
 		// Rock: natural weathered granite/bedrock with restrained fissure contrast.
 		vec3 rockC = mix(vec3(lum) * vec3(1.03, 0.99, 0.93), c, 0.52) * mix(0.84, 1.12, gD1.r);
@@ -536,6 +545,31 @@ export function createTerrain(THREE, data, world, basins, quality) {
 	const fineMeshes = new Map();
 	let fineOn = -1;
 	let job = null;
+	// The coarse triangles of other lakes' patches that lie wholly on a fine patch: drawn as well, they
+	// would show through it as dark slabs. (Near another dam only that dam's own patch is there: kept.)
+	const covered = new Map();
+	const coveredBy = (i) => {
+		if (covered.has(i)) return covered.get(i);
+		const bs = basins.basins[i];
+		const { u: [ u0, u1 ], v: [ v0, v1 ] } = bs.extent;
+		const others = basins.basins.filter((o) => o !== bs && Math.hypot(o.cx - bs.cx, o.cz - bs.cz) < o.reach + bs.reach);
+		const P0 = built.geom.attributes.position.array;
+		const list = [];
+		built.ranges.forEach(([ from, to ], k) => {
+			if (k === i || !others.includes(basins.basins[k])) return;
+			for (let t = from; t < to; t += 3) {
+				let inside = true;
+				for (let c = 0; inside && c < 3; c++) {
+					const v = built.index[t + c] * 3;
+					const [ u, w ] = bs.toLocal(P0[v], P0[v + 2]);
+					inside = u > u0 && u < u1 && w > v0 && w < v1 && !others.some((o) => inGorge(o, ...o.toLocal(P0[v], P0[v + 2]), 0.8));
+				}
+				if (inside) list.push(t);
+			}
+		});
+		covered.set(i, list);
+		return list;
+	};
 	const showFine = (i) => {
 		if (i === fineOn) return;
 		const idx = built.geom.index;
@@ -545,6 +579,12 @@ export function createTerrain(THREE, data, world, basins, quality) {
 			if (on) idx.array.set(built.index.subarray(from, to), from);
 			else idx.array.fill(0, from, to);
 			if (fineMeshes.has(k)) fineMeshes.get(k).visible = !on;
+		}
+		if (fineOn >= 0) for (const t of coveredBy(fineOn)) idx.array.set(built.index.subarray(t, t + 3), t);
+		if (i >= 0) {
+			for (const t of coveredBy(i)) idx.array.fill(0, t, t + 3);
+			// (putting the others back must not bring this one's own coarse patch back)
+			idx.array.fill(0, ...built.ranges[i]);
 		}
 		idx.needsUpdate = true;
 		fineOn = i;
@@ -578,7 +618,9 @@ export function createTerrain(THREE, data, world, basins, quality) {
 			job.row++;
 		}
 		if (job.row <= g.nu) return;
+		sink(g, rivers);
 		const mesh = new THREE.Mesh(buildPatches(THREE, P, world, basins, [ g ]).geom, patchMat);
+		mesh.layers.mask = patches.layers.mask; // (a lake mirrors it like the coarse one)
 		mesh.receiveShadow = true;
 		mesh.castShadow = true;
 		mesh.visible = false;
@@ -586,6 +628,38 @@ export function createTerrain(THREE, data, world, basins, quality) {
 		fineMeshes.set(best, mesh);
 		job = null;
 		showFine(best);
+	}
+
+	// The rivers lie on the smooth ground, but the triangles drawn near them are up to two units wide and
+	// can stand above it, burying a reach of river. rivers: points on the water ([x, z, height]); every
+	// triangle over one is lowered, as little as will do, to just under it.
+	let rivers = [];
+	function clearRivers(points) {
+		rivers = points;
+		const main = {
+			at(x, z) {
+				const [ lon, lat ] = world.unproject(x, z);
+				const [ c, r ] = [ (lon - west) / world.dlon, (north - lat) / world.dlat ];
+				const [ ci, ri ] = [ Math.floor(c), Math.floor(r) ];
+				if (ci < 0 || ri < 0 || ci >= cols - 1 || ri >= rows - 1) return null;
+				const [ fc, fr ] = [ c - ci, r - ri ];
+				const i = ri * cols + ci;
+				return fc + fr <= 1 ? [ i, 1 - fc - fr, i + 1, fc, i + cols, fr ] : [ i + cols + 1, fc + fr - 1, i + 1, 1 - fr, i + cols, 1 - fc ];
+			},
+			get: (k) => pos[k * 3 + 1],
+			set: (k, v) => (pos[k * 3 + 1] = v),
+		};
+		sink(main, points);
+		geom.attributes.position.needsUpdate = true;
+		const P1 = built.geom.attributes.position;
+		let base = 0;
+		for (const g of patchGrids) {
+			sink(g, points);
+			for (let k = 0; k < (g.nu + 1) * (g.nv + 1); k++) P1.array[(base + k) * 3 + 1] = g.get(k);
+			base += (g.nu + 1) * (g.nv + 1);
+		}
+		P1.needsUpdate = true;
+		built.geom.computeVertexNormals();
 	}
 
 	const border = buildBorder(THREE, data, world);
@@ -607,6 +681,7 @@ export function createTerrain(THREE, data, world, basins, quality) {
 	return {
 		group,
 		patchHeight,
+		clearRivers,
 		update,
 		photo,
 		detail,
@@ -665,6 +740,24 @@ function gridLines(lo, hi, from, to, fine, coarse, ease, n) {
 	return out;
 }
 
+// Lowers a grid's triangles to just under the given points. grid.at(x, z): the three corners of the
+// triangle there and their shares, [k, w, k, w, k, w].
+function sink(grid, points) {
+	for (let pass = 0; pass < 3; pass++) {
+		let left = 0;
+		for (const [ x, z, y ] of points) {
+			const t = grid.at(x, z);
+			if (!t) continue;
+			const over = t[1] * grid.get(t[0]) + t[3] * grid.get(t[2]) + t[5] * grid.get(t[4]) - y;
+			if (over <= 1e-3) continue;
+			left++;
+			const k = over / (t[1] * t[1] + t[3] * t[3] + t[5] * t[5]);
+			for (const c of [ 0, 2, 4 ]) grid.set(t[c], grid.get(t[c]) - k * t[c + 1]);
+		}
+		if (!left) break;
+	}
+}
+
 // The grid of one basin's patch. Heights are worked out when first asked for.
 function patchGrid(bs, basins, world, res, detail) {
 	const scale = Math.max(0.55, Math.min(1, bs.Lu / 14));
@@ -698,22 +791,32 @@ function patchGrid(bs, basins, world, res, detail) {
 		}
 		return lo;
 	};
+	// The triangle over a point, or null outside: each cell is split along its (i, j + 1)-(i + 1, j)
+	// diagonal (see buildPatches).
+	const at = (x, z) => {
+		if (Math.abs(x - bs.cx) > bs.reach * 1.5 || Math.abs(z - bs.cz) > bs.reach * 1.5) return null;
+		const [ u, v ] = bs.toLocal(x, z);
+		if (!(u >= us[0] && u <= us[nu] && v >= vs[0] && v <= vs[nv])) return null;
+		const i = find(us, u);
+		const j = find(vs, v);
+		const a = (u - us[i]) / (us[i + 1] - us[i]);
+		const c = (v - vs[j]) / (vs[j + 1] - vs[j]);
+		const k = i * (nv + 1) + j;
+		return a + c <= 1 ? [ k, 1 - a - c, k + nv + 1, a, k + 1, c ] : [ k + nv + 2, a + c - 1, k + 1, 1 - a, k + nv + 1, 1 - c ];
+	};
+	const get = (k) => (Number.isNaN(ys[k]) ? y(Math.floor(k / (nv + 1)), k % (nv + 1)) : ys[k]);
 	return {
-		bs, us, vs, nu, nv, y,
+		bs, us, vs, nu, nv, y, at, get,
+		set: (k, h) => (ys[k] = h),
 		heightAt(x, z) {
-			if (Math.abs(x - bs.cx) > bs.reach * 1.5 || Math.abs(z - bs.cz) > bs.reach * 1.5) return null;
-			const [ u, v ] = bs.toLocal(x, z);
-			if (!(u >= us[0] && u <= us[nu] && v >= vs[0] && v <= vs[nv])) return null;
-			const i = find(us, u);
-			const j = find(vs, v);
-			const a = (u - us[i]) / (us[i + 1] - us[i]);
-			const c = (v - vs[j]) / (vs[j + 1] - vs[j]);
-			const [ h00, h01, h10, h11 ] = [ y(i, j), y(i, j + 1), y(i + 1, j), y(i + 1, j + 1) ];
-			// Each cell is split along its (i, j + 1)-(i + 1, j) diagonal (see buildPatches).
-			return a + c <= 1 ? h00 + a * (h10 - h00) + c * (h01 - h00) : h11 + (1 - a) * (h01 - h11) + (1 - c) * (h10 - h11);
+			const t = at(x, z);
+			return t && t[1] * get(t[0]) + t[3] * get(t[2]) + t[5] * get(t[4]);
 		},
 	};
 }
+
+// Is a point (in dam o's own coordinates) in that dam's gorge, or within pad of it?
+const inGorge = (o, u, v, pad = 0) => u > o.u0 - 8 - pad && u < o.u0 + 2 + pad && Math.abs(v) < o.dam.halfWidth + 3 + pad;
 
 // One mesh over the given grids. A cell inside another dam's gorge is left out: that dam's own,
 // finely drawn patch shows there.
@@ -729,7 +832,6 @@ function buildPatches(THREE, P, world, basins, grids) {
 	const a = new THREE.Color();
 	const b = new THREE.Color();
 	const bank = new THREE.Color();
-	const inGorge = (o, u, v) => u > o.u0 - 8 && u < o.u0 + 2 && Math.abs(v) < o.dam.halfWidth + 3;
 	let base = 0;
 	for (const g of grids) {
 		const { bs, us, vs, nu, nv, y } = g;
@@ -788,10 +890,10 @@ function buildPatches(THREE, P, world, basins, grids) {
 						b.lerp(P.cliff, cliff);
 					}
 					if (s.bare > 0) {
-						// Bathtub ring: clay banks with faint level lines; darker silt lower down.
+						// Bathtub ring: clay banks in two tones; darker silt lower down.
 						const depth = (own.P - h) / own.D;
-						const band = Math.abs(Math.sin(h * 9.0)) > 0.86 ? 1 : 0;
-						bank.copy(P.mineral).lerp(P.mineralBand, band * 0.6).lerp(P.mineralWet, smoothstep(0.45, 1, depth) * 0.7);
+						const band = smoothstep(0.42, 0.62, fbm(lon * 60 + h, lat * 60, 2));
+						bank.copy(P.mineral).lerp(P.mineralBand, band * 0.7).lerp(P.mineralWet, smoothstep(0.45, 1, depth) * 0.7);
 						a.lerp(bank, s.bare);
 						b.lerp(bank, s.bare);
 					}

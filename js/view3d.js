@@ -10,7 +10,6 @@ import { createDams } from "./three/dams.js";
 import { createGaugeLinks } from "./three/gaugeLinks.js";
 import { createOutflow } from "./three/outflow.js";
 import { waterTextures } from "./three/waterTextures.js";
-import { createLakeBanks } from "./three/lakeBanks.js";
 import { createReflection } from "./three/lakeReflection.js";
 import { createRiparian } from "./three/riparian.js";
 import { createWildlife } from "./three/wildlife.js";
@@ -123,13 +122,14 @@ export function createView3D(container, data, store, tooltip, audio) {
 		await step(0.8, "Placing dams and rivers…");
 		const shared = waterUniforms(THREE, ui.quality);
 		const waterTex = waterTextures(THREE, ui.quality, Math.min(8, terrain.detail.anisotropy));
-		const snow = createSnow(THREE, terrain.grid, { sunDir: shared.uSunDir, quality: ui.quality });
 		const lakes = createLakes(THREE, basins, shared, waterTex);
 		const ocean = createOcean(THREE, shared);
 		const dams = createDams(THREE, data, basins, world, ui.quality, terrain.photo);
 		dams.useLevels(terrain.uniforms.uLevels.value);
 		const links = createGaugeLinks(THREE, data, world, basins);
 		const outflow = createOutflow(THREE, basins, dams, world, shared, ui.quality, { textures: waterTex, drawnGround: terrain.patchHeight });
+		terrain.clearRivers(outflow.waterPoints());
+		const snow = createSnow(THREE, terrain.grid, { sunDir: shared.uSunDir, quality: ui.quality });
 		const pulses = createPulses(THREE, outflow.outflowLines(), { perLine: ui.quality === "low" ? 4 : 8 });
 		outflow.group.add(pulses.points);
 		// Meltwater: in the melt months (April to July) pale pulses run down each mountain
@@ -206,8 +206,6 @@ export function createView3D(container, data, store, tooltip, audio) {
 		};
 		sc.scene.add(sky.mesh, weather.mesh, land);
 		const patches = terrain.group.children.filter((o) => o.isMesh && o.material.polygonOffset);
-		const banks = ui.quality === "high" && patches.length ? createLakeBanks(THREE, patches[0], basins, terrain.uniforms.uLevels, shared, waterTex) : null;
-		if (banks) terrain.group.add(banks.mesh);
 		// The lake in view mirrors the ground patches round the lakes and the dams.
 		const reflection = ui.quality === "high" ? createReflection(THREE, sc.renderer, sc.scene, lakes.mesh.material.uniforms, {
 			objects: [ ...patches, dams.mesh ], lights: [ sc.hemi, sc.sun ],
@@ -1026,7 +1024,6 @@ export function createView3D(container, data, store, tooltip, audio) {
 			dams.update(sc.camera);
 			riparian.update(sc.camera, groundAt(sc.camera.position.x, sc.camera.position.z));
 			wildlife.update(sc.camera, groundAt(sc.camera.position.x, sc.camera.position.z), vScale, shared.uTime.value, container.clientHeight);
-			banks?.update(sc.camera.position.distanceTo(sc.controls.target));
 			sc.updateSun();
 
 			// Ease toward the target month.

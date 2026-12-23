@@ -806,7 +806,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 				// other rivers may already end on the line further up).
 				const m = seq.length - n - 1;
 				const a0 = seq.map((_, i) => smooth(m - 20, m - 4, i));
-				const s2 = smoothCourse(seq, ground, { radius: SMOOTH, climb: CLIMB * 0.97, alpha0: a0 });
+				const s2 = [ ...smoothCourse(seq, ground, { radius: SMOOTH, climb: CLIMB * 0.97, alpha0: a0 }) ]; // (a copy: a very short river comes back as the same array)
 				seq.length = 0;
 				seq.push(...s2);
 			}
@@ -877,62 +877,12 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		// The chute's water runs on from the stilling basin over the ground to the dam's own river
 		// (or the nearest river below), so it never ends in a field.
 		if (info.chute) {
+			// (dams.js carries its line over the bucket and on to the middle of the river.)
 			const line = info.chute.slice();
-			const tail = line[line.length - 1];
-			// Target: the river point that is near and reachable without climbing over a rise
-			// (the climb along the straight run is penalised heavily).
-			const climb = (p) => {
-				const len = Math.hypot(p[0] - tail[0], p[2] - tail[2]);
-				const steps = Math.max(1, Math.ceil(len / 0.5));
-				let top = -Infinity;
-				for (let k = 1; k < steps; k++) top = Math.max(top, ground2(tail[0] + (p[0] - tail[0]) * k / steps, tail[2] + (p[2] - tail[2]) * k / steps));
-				return Math.max(0, top - Math.max(tail[1] - 0.17, p[1]));
-			};
-			const cands = [];
-			for (const [ si, sq ] of outSeq.entries()) {
-				if (!sq || sq.length < 3) continue;
-				for (const p of sq) {
-					const d = Math.hypot(p[0] - tail[0], p[2] - tail[2]) + (si === di ? 0 : 2);
-					if (d < 16) cands.push([ d, p ]);
-				}
-			}
-			cands.sort((a, b) => a[0] - b[0]);
-			let q = null;
-			let qd = Infinity;
-			// Prefer a target ahead of the chute, so the water bends on rather than doubling back.
-			const prev = line[Math.max(0, line.length - 4)];
-			const hx = tail[0] - prev[0];
-			const hz = tail[2] - prev[2];
-			const hl = Math.hypot(hx, hz) || 1;
-			for (const [ d, p ] of cands.slice(0, 160)) {
-				const dl = Math.hypot(p[0] - tail[0], p[2] - tail[2]) || 1;
-				const cos = ((p[0] - tail[0]) * hx + (p[2] - tail[2]) * hz) / (dl * hl);
-				const score = d * (1 + 0.9 * (1 - cos)) + 12 * climb(p);
-				if (score < qd) {
-					qd = score;
-					q = p;
-				}
-			}
-			if (q) {
-				const len = Math.hypot(q[0] - tail[0], q[2] - tail[2]);
-				const steps = Math.max(1, Math.ceil(len / 0.3));
-				// (in a curve that leaves the way the chute points)
-				const lead = Math.min(3.5, len * 0.5);
-				const [ mx, mz ] = [ tail[0] + hx / hl * lead, tail[2] + hz / hl * lead ];
-				for (let k = 1; k <= steps; k++) {
-					const t = k / steps;
-					const x = (1 - t) * (1 - t) * tail[0] + 2 * t * (1 - t) * mx + t * t * q[0];
-					const z = (1 - t) * (1 - t) * tail[2] + 2 * t * (1 - t) * mz + t * t * q[2];
-					line.push([ x, ground(x, z), z ]);
-				}
-			}
 			info.chuteLine = line;
-			info.chuteMeets = q ? [ q[0], q[1], q[2] ] : null;
-			// Overview weight slot carries where the concrete ends (the run-out shows dry past it).
-			const concreteEnd = info.chute.reduce((acc, p, i) => (i ? acc + Math.hypot(p[0] - info.chute[i - 1][0], p[2] - info.chute[i - 1][2]) : 0), 0);
-			const st = stripGeometry(line, out, { dam: di, kind: KIND.CHUTE, weight: line.length > info.chute.length ? concreteEnd : 1e6 });
+			const st = stripGeometry(line, out, { dam: di, kind: KIND.CHUTE, weight: 1e6 });
 			// On the concrete the floor height stands; past it the water lies on the ground.
-			strips.push({ ...st, kind: KIND.CHUTE, dam: di, centre: line, shape: (i) => info.chuteWidth * (i >= info.chute.length ? 1 + 0.9 * smooth(0, 5, i - info.chute.length + 1) : 1), sample: (x, z, y) => Math.max(y, drawn(x, z)) });
+			strips.push({ ...st, kind: KIND.CHUTE, dam: di, centre: line, shape: () => info.chuteWidth, sample: (x, z, y) => Math.max(y, drawn(x, z)) });
 		}
 	});
 
@@ -1276,6 +1226,20 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		// For tests: each strip's dam, kind, first and last centre point, lowest point and the
 		// biggest step between neighbouring centre points (a gap in the line).
 		// For tests: centre points of the main-stem ribbons.
+		// Points on the water of every river ([x, z, height just under it]): the drawn ground stays below.
+		waterPoints() {
+			const pts = [];
+			for (const st of strips) {
+				if (st.kind === KIND.CHUTE) continue;
+				for (let i = 0; i < st.rows; i++) {
+					for (let c = 1; c < ACROSS.length - 1; c++) {
+						const v = (st.start + i * ACROSS.length + c) * 3;
+						pts.push([ positions[v], positions[v + 2], positions[v + 1] - 0.05 ]);
+					}
+				}
+			}
+			return pts;
+		},
 		// Each dam's outflow centreline (for the flow pulses).
 		centreOf: (di) => outSeq[di],
 		outflowLines: () => strips.filter((st) => st.kind === KIND.OUTFLOW).map((st) => ({ dam: st.dam, pts: st.centre })),

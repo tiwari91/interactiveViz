@@ -354,6 +354,8 @@ vec4 gD0;`)
 	return mat;
 }
 
+const AROUND = [ 0.9, 1.7 ].flatMap((r) => Array.from({ length: 8 }, (_, k) => [ Math.cos(k * Math.PI / 4) * r, Math.sin(k * Math.PI / 4) * r ]));
+
 export function createTerrain(THREE, data, world, basins, quality) {
 	const P = palette(THREE);
 	const { rows, cols, north, west } = world.elev;
@@ -400,7 +402,16 @@ export function createTerrain(THREE, data, world, basins, quality) {
 			let y = world.toY(m);
 			if (m <= 0 && mask[i] > 0.5) y = 0.3; // inland basins below sea level stay dry land
 			const s = basins.surfaceAt(x, z);
-			if (s && s.h < y) y = s.h - 0.8 * s.w;
+			if (s) {
+				// The basin patch is drawn over this mesh: keep the coarse cells (much wider than a
+				// canyon) under everything the patch carves nearby, not only at the grid point itself.
+				let low = Math.min(y, s.h);
+				for (const [ dx, dz ] of AROUND) {
+					const q = basins.surfaceAt(x + dx, z + dz);
+					if (q) low = Math.min(low, q.h);
+				}
+				y += (low - y) * Math.min(1, s.w * 4) - 0.8 * s.w;
+			}
 			pos.set([ x, y, z ], i * 3);
 			meta.set([ m, lon, lat ], i * 3);
 		}
@@ -460,13 +471,72 @@ export function createTerrain(THREE, data, world, basins, quality) {
 	mesh.receiveShadow = true;
 	mesh.castShadow = quality === "high";
 
-	const patchGrids = [];
-	const patches = new THREE.Mesh(buildPatches(THREE, P, world, basins, quality, patchGrids), material(THREE, uniforms));
-	patches.material.polygonOffset = true;
-	patches.material.polygonOffsetFactor = -2;
-	patches.material.polygonOffsetUnits = -2;
+	const patchGrids = basins.basins.map((bs) => patchGrid(bs, basins, world, quality === "high" ? 84 : 46, 1));
+	const built = buildPatches(THREE, P, world, basins, patchGrids);
+	const patchMat = material(THREE, uniforms);
+	const patches = new THREE.Mesh(built.geom, patchMat);
+	patchMat.polygonOffset = true;
+	patchMat.polygonOffsetFactor = -2;
+	patchMat.polygonOffsetUnits = -2;
 	patches.receiveShadow = true;
 	patches.castShadow = quality === "high";
+	// High quality: a much finer patch of the basin nearest the camera, for its gorge. Built a few
+	// rows a frame as the camera comes near, then drawn in place of that basin's coarse patch.
+	const fineGrids = quality === "high" ? basins.basins.map((bs) => patchGrid(bs, basins, world, 0, 2)) : null;
+	const fineMeshes = new Map();
+	let fineOn = -1;
+	let job = null;
+	const showFine = (i) => {
+		if (i === fineOn) return;
+		const idx = built.geom.index;
+		for (const [ k, on ] of [ [ fineOn, true ], [ i, false ] ]) {
+			if (k < 0) continue;
+			const [ from, to ] = built.ranges[k];
+			if (on) idx.array.set(built.index.subarray(from, to), from);
+			else idx.array.fill(0, from, to);
+			if (fineMeshes.has(k)) fineMeshes.get(k).visible = !on;
+		}
+		idx.needsUpdate = true;
+		fineOn = i;
+	};
+	function update(camera, dt = 0.004) {
+		if (!fineGrids) return;
+		let best = -1;
+		let bd = Infinity;
+		basins.basins.forEach((b, i) => {
+			const [ x, z ] = b.toWorld(b.u0 - 2, 0);
+			const d = Math.hypot(camera.position.x - x, camera.position.z - z) + camera.position.y * 0.5;
+			// (the one shown keeps a little advantage, so two near lakes do not flicker)
+			if (d * (i === fineOn ? 0.85 : 1) < bd) {
+				bd = d * (i === fineOn ? 0.85 : 1);
+				best = i;
+			}
+		});
+		if (bd > 75) {
+			showFine(-1);
+			return;
+		}
+		if (fineMeshes.has(best)) {
+			showFine(best);
+			return;
+		}
+		if (!job || job.i !== best) job = { i: best, row: 0 };
+		const g = fineGrids[best];
+		const t0 = performance.now();
+		while (job.row <= g.nu && performance.now() - t0 < dt * 1000) {
+			for (let j = 0; j <= g.nv; j++) g.y(job.row, j);
+			job.row++;
+		}
+		if (job.row <= g.nu) return;
+		const mesh = new THREE.Mesh(buildPatches(THREE, P, world, basins, [ g ]).geom, patchMat);
+		mesh.receiveShadow = true;
+		mesh.castShadow = true;
+		mesh.visible = false;
+		group.add(mesh);
+		fineMeshes.set(best, mesh);
+		job = null;
+		showFine(best);
+	}
 
 	const border = buildBorder(THREE, data, world);
 	const surround = new THREE.Mesh(buildSurround(THREE, P, world), mat);
@@ -478,29 +548,16 @@ export function createTerrain(THREE, data, world, basins, quality) {
 	// sample), or null outside every patch: what street-level props and animals stand on.
 	function patchHeight(x, z) {
 		let best = null;
-		for (const { bs, nu, nv, ys } of patchGrids) {
-			if (Math.abs(x - bs.cx) > bs.reach * 1.5 || Math.abs(z - bs.cz) > bs.reach * 1.5) continue;
-			const [ u, v ] = bs.toLocal(x, z);
-			const fi = (u - bs.extent.u[0]) / (bs.extent.u[1] - bs.extent.u[0]) * nu;
-			const fj = (v - bs.extent.v[0]) / (bs.extent.v[1] - bs.extent.v[0]) * nv;
-			if (!(fi >= 0 && fi <= nu && fj >= 0 && fj <= nv)) continue;
-			const i = Math.min(nu - 1, Math.floor(fi));
-			const j = Math.min(nv - 1, Math.floor(fj));
-			const a = fi - i;
-			const c = fj - j;
-			const h00 = ys[i * (nv + 1) + j];
-			const h01 = ys[i * (nv + 1) + j + 1];
-			const h10 = ys[(i + 1) * (nv + 1) + j];
-			const h11 = ys[(i + 1) * (nv + 1) + j + 1];
-			// Each cell is split along its (i, j + 1)-(i + 1, j) diagonal (see buildPatches).
-			const h = a + c <= 1 ? h00 + a * (h10 - h00) + c * (h01 - h00) : h11 + (1 - a) * (h01 - h11) + (1 - c) * (h10 - h11);
-			best = best === null ? h : Math.max(best, h);
+		for (const grid of fineGrids ?? patchGrids) {
+			const h = grid.heightAt(x, z);
+			if (h !== null) best = best === null ? h : Math.max(best, h);
 		}
 		return best;
 	}
 	return {
 		group,
 		patchHeight,
+		update,
 		detail,
 		uniforms,
 		// The main mesh's geometry and per-vertex metres/lon/lat, for overlays draped on it (snow).
@@ -536,8 +593,75 @@ export function createTerrain(THREE, data, world, basins, quality) {
 	};
 }
 
-function buildPatches(THREE, P, world, basins, quality, grids = []) {
-	const res = quality === "high" ? 84 : 46;
+// Grid lines along one axis of a patch: closely spaced round the dam's gorge, wide elsewhere.
+// n = 0: as many as the wanted spacing needs; else that many, sharing the same proportions.
+function gridLines(lo, hi, from, to, fine, coarse, ease, n) {
+	const step = (x) => {
+		const out = Math.max(0, from - x, x - to);
+		return fine + (coarse - fine) * smoothstep(0, ease, out);
+	};
+	const M = 600;
+	const sum = [ 0 ];
+	for (let i = 0; i < M; i++) sum.push(sum[i] + (hi - lo) / M / step(lo + (hi - lo) * (i + 0.5) / M));
+	const count = n || Math.round(sum[M]);
+	const out = new Float32Array(count + 1);
+	for (let k = 0, i = 0; k <= count; k++) {
+		const want = sum[M] * k / count;
+		while (i < M - 1 && sum[i + 1] < want) i++;
+		out[k] = lo + (hi - lo) * Math.min(1, (i + (want - sum[i]) / (sum[i + 1] - sum[i])) / M);
+	}
+	out[count] = hi;
+	return out;
+}
+
+// The grid of one basin's patch. Heights are worked out when first asked for.
+function patchGrid(bs, basins, world, res, detail) {
+	const scale = Math.max(0.55, Math.min(1, bs.Lu / 14));
+	const hw = bs.dam.halfWidth;
+	const near = detail === 2;
+	const us = gridLines(...bs.extent.u, bs.u0 - (near ? 6 : 5), bs.u0 + hw * bs.dam.bulge + (near ? 1.2 : 0.6), near ? 0.12 : 0.3, near ? 0.8 : 1.2, near ? 9 : 5, near ? 0 : Math.round(res * scale));
+	const vs = gridLines(...bs.extent.v, -hw - 1.6, hw + 1.6, near ? 0.1 : 0.3, near ? 0.6 : 1, near ? 7 : 4, near ? 0 : Math.round(res * scale * 0.85));
+	const nu = us.length - 1;
+	const nv = vs.length - 1;
+	const ys = new Float32Array((nu + 1) * (nv + 1)).fill(NaN);
+	const y = (i, j) => {
+		const k = i * (nv + 1) + j;
+		if (Number.isNaN(ys[k])) {
+			const [ x, z ] = bs.toWorld(us[i], vs[j]);
+			ys[k] = basins.surfaceAt(x, z)?.h ?? world.groundY(x, z);
+		}
+		return ys[k];
+	};
+	const find = (a, x) => {
+		let lo = 0;
+		let hi = a.length - 2;
+		while (lo < hi) {
+			const m = (lo + hi + 1) >> 1;
+			if (a[m] <= x) lo = m;
+			else hi = m - 1;
+		}
+		return lo;
+	};
+	return {
+		bs, us, vs, nu, nv, y,
+		heightAt(x, z) {
+			if (Math.abs(x - bs.cx) > bs.reach * 1.5 || Math.abs(z - bs.cz) > bs.reach * 1.5) return null;
+			const [ u, v ] = bs.toLocal(x, z);
+			if (!(u >= us[0] && u <= us[nu] && v >= vs[0] && v <= vs[nv])) return null;
+			const i = find(us, u);
+			const j = find(vs, v);
+			const a = (u - us[i]) / (us[i + 1] - us[i]);
+			const c = (v - vs[j]) / (vs[j + 1] - vs[j]);
+			const [ h00, h01, h10, h11 ] = [ y(i, j), y(i, j + 1), y(i + 1, j), y(i + 1, j + 1) ];
+			// Each cell is split along its (i, j + 1)-(i + 1, j) diagonal (see buildPatches).
+			return a + c <= 1 ? h00 + a * (h10 - h00) + c * (h01 - h00) : h11 + (1 - a) * (h01 - h11) + (1 - c) * (h10 - h11);
+		},
+	};
+}
+
+// One mesh over the given grids. A cell inside another dam's gorge is left out: that dam's own,
+// finely drawn patch shows there.
+function buildPatches(THREE, P, world, basins, grids) {
 	const positions = [];
 	const colors = [];
 	const colorsDry = [];
@@ -545,63 +669,65 @@ function buildPatches(THREE, P, world, basins, quality, grids = []) {
 	const lake = [];
 	const order = new Map(basins.basins.map((b, i) => [ b, i ]));
 	const indices = [];
+	const ranges = [];
 	const a = new THREE.Color();
 	const b = new THREE.Color();
+	const inGorge = (o, u, v) => u > o.u0 - 8 && u < o.u0 + 2 && Math.abs(v) < o.dam.halfWidth + 3;
 	let base = 0;
-	for (const bs of basins.basins) {
-		const scale = Math.max(0.55, Math.min(1, bs.Lu / 14));
-		const nu = Math.round(res * scale);
-		const nv = Math.round(res * scale * 0.85);
-		const ys = new Float32Array((nu + 1) * (nv + 1));
+	for (const g of grids) {
+		const { bs, us, vs, nu, nv, y } = g;
+		const from = indices.length;
+		const others = basins.basins.filter((o) => o !== bs && Math.hypot(o.cx - bs.cx, o.cz - bs.cz) < o.reach + bs.reach);
 		const zones = [];
 		const info = [];
 		for (let i = 0; i <= nu; i++) {
 			for (let j = 0; j <= nv; j++) {
-				const u = bs.extent.u[0] + ((bs.extent.u[1] - bs.extent.u[0]) * i) / nu;
-				const v = bs.extent.v[0] + ((bs.extent.v[1] - bs.extent.v[0]) * j) / nv;
-				const [ x, z ] = bs.toWorld(u, v);
+				const [ x, z ] = bs.toWorld(us[i], vs[j]);
 				const s = basins.surfaceAt(x, z);
 				const [ lon, lat ] = world.unproject(x, z);
-				const m = world.metresAt(lon, lat);
-				const y = s ? s.h : world.groundY(x, z);
-				ys[i * (nv + 1) + j] = y;
-				positions.push(x, y, z);
+				positions.push(x, y(i, j), z);
 				zones.push(s ? s.zone : "outside");
-				info.push([ m, lon, lat, s ]);
+				info.push([ world.metresAt(lon, lat), lon, lat, s ]);
 			}
 		}
+		// Local u runs along eu and v along ev; pick the winding that faces up.
+		const flip = bs.eu[0] * bs.ev[1] - bs.eu[1] * bs.ev[0] > 0;
 		for (let i = 0; i < nu; i++) {
 			for (let j = 0; j < nv; j++) {
+				if (others.length) {
+					const u = (us[i] + us[i + 1]) / 2;
+					const v = (vs[j] + vs[j + 1]) / 2;
+					const [ x, z ] = bs.toWorld(u, v);
+					if (!inGorge(bs, u, v) && others.some((o) => inGorge(o, ...o.toLocal(x, z)))) continue;
+				}
 				const p0 = base + i * (nv + 1) + j;
 				const p1 = p0 + 1;
 				const p2 = p0 + nv + 1;
 				const p3 = p2 + 1;
-				// Local u runs along eu and v along ev; pick the winding that faces up.
-				const flip = bs.eu[0] * bs.ev[1] - bs.eu[1] * bs.ev[0] > 0;
 				if (flip) indices.push(p0, p1, p2, p1, p3, p2);
 				else indices.push(p0, p2, p1, p1, p2, p3);
 			}
 		}
-		// Slope from neighbouring heights (cheap normal.y estimate).
-		const du = (bs.extent.u[1] - bs.extent.u[0]) / nu;
-		const dv = (bs.extent.v[1] - bs.extent.v[0]) / nv;
 		for (let i = 0; i <= nu; i++) {
 			for (let j = 0; j <= nv; j++) {
 				const idx = i * (nv + 1) + j;
-				const gy = (ys[Math.min(nu, i + 1) * (nv + 1) + j] - ys[Math.max(0, i - 1) * (nv + 1) + j]) / (2 * du);
-				const gx = (ys[i * (nv + 1) + Math.min(nv, j + 1)] - ys[i * (nv + 1) + Math.max(0, j - 1)]) / (2 * dv);
+				// Slope from neighbouring heights (cheap normal.y estimate).
+				const [ i0, i1 ] = [ Math.max(0, i - 1), Math.min(nu, i + 1) ];
+				const [ j0, j1 ] = [ Math.max(0, j - 1), Math.min(nv, j + 1) ];
+				const gy = (y(i1, j) - y(i0, j)) / (us[i1] - us[i0]);
+				const gx = (y(i, j1) - y(i, j0)) / (vs[j1] - vs[j0]);
 				const slopeY = 1 / Math.sqrt(1 + gx * gx + gy * gy);
 				const [ m, lon, lat, s ] = info[idx];
 				const nz = fbm(lon * 9, lat * 9, 3);
 				shadeTerrain(P, m, slopeY, lon, lat, nz, 1, a, b);
 				const zone = zones[idx];
 				if (s && zone !== "outside") {
-					const y = ys[idx];
+					const h = y(i, j);
 					const own = basins.byId.get(s.basinId) ?? bs;
 					if (zone === "bowl") {
 						// Bathtub ring: clay banks with faint level lines; darker silt lower down.
-						const depth = (own.P - y) / own.D;
-						const band = Math.abs(Math.sin(y * 9.0)) > 0.86 ? 1 : 0;
+						const depth = (own.P - h) / own.D;
+						const band = Math.abs(Math.sin(h * 9.0)) > 0.86 ? 1 : 0;
 						a.copy(P.mineral).lerp(P.mineralBand, band * 0.6).lerp(P.mineralWet, smoothstep(0.45, 1, depth) * 0.7);
 						b.copy(a);
 					} else {
@@ -618,17 +744,18 @@ function buildPatches(THREE, P, world, basins, quality, grids = []) {
 			}
 		}
 		base += (nu + 1) * (nv + 1);
-		grids.push({ bs, nu, nv, ys });
+		ranges.push([ from, indices.length ]);
 	}
-	const g = new THREE.BufferGeometry();
-	g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-	g.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-	g.setAttribute("colorDry", new THREE.Float32BufferAttribute(colorsDry, 3));
-	g.setAttribute("bare", new THREE.Float32BufferAttribute(bare, 1));
-	g.setAttribute("lake", new THREE.Float32BufferAttribute(lake, 1));
-	g.setIndex(indices);
-	g.computeVertexNormals();
-	return g;
+	const geom = new THREE.BufferGeometry();
+	geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+	geom.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+	geom.setAttribute("colorDry", new THREE.Float32BufferAttribute(colorsDry, 3));
+	geom.setAttribute("bare", new THREE.Float32BufferAttribute(bare, 1));
+	geom.setAttribute("lake", new THREE.Float32BufferAttribute(lake, 1));
+	const index = new Uint32Array(indices);
+	geom.setIndex(new THREE.BufferAttribute(index.slice(), 1));
+	geom.computeVertexNormals();
+	return { geom, index, ranges };
 }
 
 // Coarse terrain of the wider region, under and around the detailed grid.

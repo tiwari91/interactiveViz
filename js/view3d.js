@@ -123,6 +123,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		const lakes = createLakes(THREE, basins, shared);
 		const ocean = createOcean(THREE, shared);
 		const dams = createDams(THREE, data, basins, world, ui.quality);
+		dams.useLevels(terrain.uniforms.uLevels.value);
 		const links = createGaugeLinks(THREE, data, world, basins);
 		const outflow = createOutflow(THREE, basins, dams, world, shared, ui.quality);
 		const pulses = createPulses(THREE, outflow.outflowLines(), { perLine: ui.quality === "low" ? 4 : 8 });
@@ -201,7 +202,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		};
 		sc.scene.add(sky.mesh, weather.mesh, land);
 		let vScale = 1;
-		const NEAR_EXAG = 1.6;
+		const NEAR_EXAG = 2.94;
 		const scaleFor = (d) => {
 			const t = Math.min(1, Math.max(0, (Math.log(d) - Math.log(12)) / (Math.log(320) - Math.log(12))));
 			return (NEAR_EXAG + (EXAGGERATION - NEAR_EXAG) * t * t * (3 - 2 * t)) / EXAGGERATION;
@@ -285,6 +286,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			terrain.setLevels(state.levels);
 			terrain.setDryness(state.dryness);
 			terrain.setGold(state.gold);
+			dams.setGold(state.gold);
 			outflow.setGold(state.gold);
 			mainRivers.setFlow(1 - state.dryness);
 			wildlife.setLevels(state.levels, snap.visible);
@@ -976,6 +978,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 				const el = Math.min(0.9, Math.max(0.15, Math.atan2(-f.y, h)));
 				shared.uMoonDir.value.set(f.x / h * Math.cos(el), Math.sin(el), f.z / h * Math.cos(el));
 			}
+			terrain.update(sc.camera);
+			dams.update(sc.camera);
 			riparian.update(sc.camera, groundAt(sc.camera.position.x, sc.camera.position.z));
 			wildlife.update(sc.camera, groundAt(sc.camera.position.x, sc.camera.position.z), vScale, shared.uTime.value, container.clientHeight);
 			sc.updateSun();

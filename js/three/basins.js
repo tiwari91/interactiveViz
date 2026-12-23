@@ -3,10 +3,13 @@
 // dam. The bowl's volume table turns "% of capacity" into a water level, so a
 // low reservoir shows a shrunken lake and an exposed shoreline.
 import { fbm, hash2 } from "./world.js";
-import { bulgeOf } from "./damTypes.js";
+import { bulgeOf, isConcrete, damTypeOf, specOf, structureOf } from "./damTypes.js";
 
 const LAKE_DIRECTION = { ISB: [ 0.05, 0.04 ], COY: [ 0.02, 0.03 ] };
 const DAM_U = 0.82; // dam sits this many half-lengths downstream of the lake centre
+// The vertical scale of the close view (view3d.js) the dams are proportioned for: at that scale a
+// dam's drawn length over its height matches the real one's.
+export const CLOSE_V = 0.42;
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 
 function seedOf(id) {
@@ -59,10 +62,10 @@ export function createBasins(data, world) {
 		if (!cand.length) return null;
 		let orig = null;
 		let cut = 0;
-		let raise = 0;
 		let lead = null;
 		let leadDelta = 0;
 		let w = 0;
+		const parts = [];
 		for (const b of cand) {
 			if (Math.abs(x - b.cx) > b.reach || Math.abs(z - b.cz) > b.reach) continue;
 			const [ u, v ] = b.toLocal(x, z);
@@ -70,17 +73,24 @@ export function createBasins(data, world) {
 			if (orig === null) orig = world.groundY(x, z);
 			const s = b.heightAtLocal(u, v, orig);
 			if (!s) continue;
-			const delta = s.h - orig;
+			parts.push({ b, s, delta: s.h - orig, u, v });
+		}
+		if (!parts.length) return null;
+		let raise = 0;
+		for (const p of parts) {
+			let { delta } = p;
+			const { s } = p;
+			// The hills one dam stands between never fill in another lake or its canyon.
+			if (delta > 0) for (const o of parts) if (o !== p) delta *= 1 - o.b.claim(o.u, o.v);
 			if (delta < 0) cut += delta;
 			else raise = Math.max(raise, delta);
 			w = Math.max(w, s.w);
 			// The basin that changes this point most names the zone (for colouring).
 			if (!lead || Math.abs(delta) > Math.abs(leadDelta) || (Math.abs(delta) < 1e-6 && s.w > lead.w)) {
-				lead = { ...s, basinId: b.r.id };
+				lead = { ...s, basinId: p.b.r.id };
 				leadDelta = delta;
 			}
 		}
-		if (!lead) return null;
 		return { ...lead, h: orig + cut + raise, w };
 	}
 
@@ -157,12 +167,21 @@ function makeBasin(r, maxCap, world) {
 		return [ px * eu[0] + pz * eu[1], px * ev[0] + pz * ev[1] ];
 	};
 	const toWorld = (u, v) => [ cx + eu[0] * u + ev[0] * v, cz + eu[1] * u + ev[1] * v ];
+	// Toward the dam the lake narrows into the gorge the dam stands in: the outline is drawn out
+	// along the axis and pinched to `gorge` (half-width of the water at the dam).
+	const type = structureOf(damTypeOf(r));
+	const spec = specOf(r);
+	let gorge = Lv * 0.4; // set below, once the dam's height is known
+	const NARROW = 0.5;
 	const sOf = (u, v) => {
 		const a = u / Lu;
 		const b = v / Lv;
 		// Domain warp breaks up the ellipse into a more natural, valley-like outline.
 		const warp = 1 + (fbm(a * 1.6 + seed * 0.01, b * 1.6, 3) - 0.5) * 0.45 * smooth(Math.min(1, (a + DAM_U) / 0.6));
-		return (Math.hypot(a, b) / lobe(Math.atan2(b, a))) * warp;
+		if (a >= 0) return (Math.hypot(a, b) / lobe(Math.atan2(b, a))) * warp;
+		const at = gorge / Lv / Math.sqrt(1 - (NARROW * DAM_U) ** 2);
+		const pinch = 1 + (at - 1) * smooth((-a - 0.12) / (DAM_U - 0.14));
+		return (Math.hypot(a * NARROW, b / pinch) / lobe(Math.atan2(b, a))) * warp;
 	};
 
 	// Full-pool level: the lowest natural ground just outside the lake's edge
@@ -175,12 +194,45 @@ function makeBasin(r, maxCap, world) {
 		const [ x, z ] = toWorld(u, Math.sin(th) * Lv * lobe(th) * 1.08);
 		ringMin = Math.min(ringMin, world.groundY(x, z));
 	}
-	const P = Math.max(0.8, (Number.isFinite(ringMin) ? ringMin : h0 + Dmax) - 0.25);
-
-	const rim = P + 0.4;
+	const P0 = Math.max(0.8, (Number.isFinite(ringMin) ? ringMin : h0 + Dmax) - 0.25);
 	const u0 = -DAM_U * Lu;
+	const ground = (u, v) => world.groundY(...toWorld(u, v));
+
+	// The canyon below the dam runs CANYON_L units, bending toward the lowest ground there, then
+	// hands over to the natural (pit-filled) valley, which drains on its own.
+	let CANYON_L = 12;
+	let vEnd = 0;
+	let floorEnd = Infinity;
+	for (const L of [ 12, 9, 7 ]) {
+		for (let v = -4; v <= 4.001; v += 0.4) {
+			// (a shorter canyon only where the ground there is clearly lower)
+			const g = ground(u0 - L, v) + Math.abs(v) * 0.03 + (12 - L) * 0.06;
+			if (g < floorEnd) {
+				floorEnd = g;
+				vEnd = v;
+				CANYON_L = L;
+			}
+		}
+	}
+	floorEnd = Math.max(0.3, ground(u0 - CANYON_L, vEnd) - 0.12);
+	const vMid = (d) => vEnd * smooth((d - 2.5) / (CANYON_L - 3.5));
+
+	// The elevation grid (cells of about 1.8 km) is far too coarse for the gorge a dam stands in, so a
+	// real dam would show as a low bank. The lake is lifted, as far as the ground at its head allows
+	// (the river must still run in), and hills are raised beside the dam to hold it.
+	let head = Infinity;
+	for (let u = 1; u <= 1.6; u += 0.1) for (let v = -0.6; v <= 0.6; v += 0.1) head = Math.min(head, ground(u * Lu, v * Lv));
+	const tall = spec.small ? 1 : 1.75 + 0.1 * Lu;
+	const lift = Math.max(0, Math.min((head - P0) * 0.75 - 0.15, tall - (P0 + 0.35 - floorEnd)));
+	const P = P0 + lift;
+	const crest = P + 0.35;
+	const rim = P + 0.4;
+	const canyonTop = floorEnd + 0.02 * CANYON_L;
+	// Half the crest length: the real length-to-height ratio at the close view's vertical scale.
+	const half = Math.max(1.6, Math.min(5.4, spec.ratio * (crest - canyonTop) * CLOSE_V / 2, Lv * 0.7));
+	gorge = (half - 0.3) / 1.12;
 	const extent = { u: [ -1.95 * Lu - 7, 2.15 * Lu ], v: [ -2.3 * Lv, 2.3 * Lv ] };
-	let damHalf = Lv * 0.4; // refined below once the bowl is known
+	let damHalf = half; // refined below once the bowl is known
 	// The dam's upstream face: an arch bows into the lake, so the lake (bowl and water) ends on
 	// that curve, never under or below the wall.
 	const bulge = bulgeOf(r);
@@ -194,66 +246,166 @@ function makeBasin(r, maxCap, world) {
 		const u = Math.cos(th) * Lu * 2.2;
 		if (u < -DAM_U * Lu) continue;
 		const [ x, z ] = toWorld(u, Math.sin(th) * Lv * 2.2);
-		around.push(world.groundY(x, z) - P);
+		around.push(world.groundY(x, z) - P0);
 	}
 	around.sort((a, b) => a - b);
 	const relief = around.length ? around[Math.floor(around.length / 2)] / Dmax : 1;
 	const gentle = 1 - smooth((relief - 0.45) / 0.4);
 	const bowlShape = (u, v, s, g) => P - D * ((1 - Math.pow(s, 1.5)) * (1 - gentle) + Math.pow(Math.max(0, 1 - s * s), 1.5) * gentle) * g;
 	const shoreW = 0.28 + 0.32 * gentle;
-	// Lake bed right behind the dam; the canyon below starts a little lower.
-	const damFloor = bowlShape(u0 + 0.05, 0, Math.min(0.99, sOf(u0 + 0.05, 0)), 1);
-	// The carved canyon only runs a short way below the dam, then hands over to the natural
-	// (pit-filled) valley, which drains on its own: CANYON_L units, floored at the ground there.
-	const CANYON_L = 11;
-	const canyonFloorMin = world.groundY(...toWorld(u0 - CANYON_L, 0)) - 0.12;
+	// Half-width of the flat canyon floor (the river's bed) and of the canyon at the crest's height.
+	const FLOOR = Math.min(0.75, damHalf * 0.3);
+	const floorAt = (d) => floorEnd + 0.02 * Math.max(0, CANYON_L - d);
+	const isWall = isConcrete(type);
+	// How far the downstream face runs out from the crest to its foot (world units, true slopes).
+	const tallClose = (crest - canyonTop) * CLOSE_V;
+	const run = ({ arch: 0.26, earthfill: 2.15, rockfill: 1.55 }[type] ?? 0.8) * tallClose + 0.1;
+	// Level ground on one bank at the foot of the dam for the powerhouse and its yard.
+	const bank = spec.spill === "chute" ? -spec.side : 1;
+	const pad = { d0: run + 0.06, d1: run + 1.15, w: 0.46, side: bank };
+	pad.y = floorAt(pad.d1) + 0.26;
+	pad.v = (d) => vMid(d) + bank * (FLOOR + 0.02 + pad.w / 2);
+
+	// The spillway chute (embankments and New Bullards Bar): an approach channel out of the lake,
+	// headworks beside the dam's end, a chute cut into the canyon side and its foot at the river.
+	// pts: [u, v, floor height], from the lake to the river; head: index of the headworks.
+	let spill = null;
+	if (spec.spill === "chute") {
+		const side = spec.side;
+		const width = Math.max(0.16, Math.min(0.3, damHalf * 0.07));
+		const sv = damHalf + width + 0.45;
+		const foot = isWall ? 2.6 : Math.min(CANYON_L * 0.6, run + 0.7);
+		const sill = P - 0.42;
+		const pts = [];
+		for (const [ d, v ] of [ [ -2.4, sv - 1.5 ], [ -1.7, sv - 0.9 ], [ -1, sv - 0.3 ], [ -0.45, sv ] ]) pts.push([ u0 - d, side * v, sill - (d < -1.5 ? 0.25 : 0) ]);
+		const head = pts.length;
+		const N = 22;
+		const yEnd = floorAt(foot) + 0.3;
+		for (let k = 0; k <= N; k++) {
+			const t = k / N;
+			const d = 0.05 + (foot - 0.05) * t;
+			// Straight down the hillside, swinging in to the river near its foot.
+			const v = side * sv + (vMid(foot) + side * (FLOOR + width + 0.12) - side * sv) * (0.35 * t + 0.65 * t * t);
+			// A flat crest, a long even slope, then the steeper drop to the bucket.
+			const fall = 0.32 * t + 0.68 * smooth((t - 0.08) / 0.92);
+			pts.push([ u0 - d, v, sill + (yEnd - sill) * fall ]);
+		}
+		spill = { pts, head, width, side };
+	}
+	// Nearest point of the chute's line: [distance, floor height there].
+	const chuteAt = (u, v) => {
+		let bd = Infinity;
+		let by = 0;
+		const { pts } = spill;
+		for (let i = 1; i < pts.length; i++) {
+			const [ au, av, ay ] = pts[i - 1];
+			const [ bu, bv, byy ] = pts[i];
+			const du = bu - au;
+			const dv = bv - av;
+			const t = Math.max(0, Math.min(1, ((u - au) * du + (v - av) * dv) / (du * du + dv * dv)));
+			const dd = Math.hypot(u - au - du * t, v - av - dv * t);
+			if (dd < bd) {
+				bd = dd;
+				by = ay + (byy - ay) * t;
+			}
+		}
+		return [ bd, by ];
+	};
+
+	// The hills round the lake and the gorge: never lower than a rim just above the full lake, higher
+	// and rockier beside the dam, easing down to the natural ground further out.
+	function hills(u, v, s, orig) {
+		const d = u0 - u;
+		const av = Math.abs(v - vMid(d));
+		const rough = fbm(u * 0.55 + seed * 0.37, v * 0.55, 4) - 0.47;
+		const out = Math.max(0, Math.abs(v) - 1.45 * Lv) + Math.max(0, u - 1.45 * Lu);
+		let h = orig;
+		if (d <= 0.6) {
+			// Clear of the lake's outline and of the flat sheet its water is drawn on.
+			const low = P + 0.3 + (0.35 + rough * 0.8) * smooth((s - 1.05) / 0.5);
+			const k = (1 - smooth(out / (0.7 * Lv))) * smooth((0.6 - d) / 1.2);
+			if (low > h) h += (low - h) * k;
+		}
+		const side = smooth((av - damHalf * 0.86) / 1.9);
+		const top = crest + 0.12 + (1.05 + 0.04 * Lu) * side + rough * 2.4 * smooth((av - damHalf * 0.95) / 1.6);
+		const reach = (d > 0 ? 1 - smooth((d - 2.6) / 7) : 1 - smooth((-d - 1.2) / (0.3 * Lu + 2))) * (1 - smooth((av - damHalf - 2.6) / (1.1 * Lv)));
+		if (top > h) h += (top - h) * reach;
+		return h;
+	}
 
 	// Carved height in local coordinates given the natural ground height.
-	// Only ever digs down, except small abutments either side of the dam.
 	function carve(u, v, orig) {
 		let h;
 		let zone;
 		const ud = uDam(v);
-		if (u >= ud) {
-			const s = sOf(u, v);
+		const s = sOf(u, v);
+		const land = hills(u, v, s, orig);
+		const lakeSide = () => {
 			if (s < 1) {
 				const g = 0.55 + 0.45 * Math.min(1, Math.max(0, (0.9 * Lu - u) / (0.9 * Lu - u0)));
 				const lumps = (fbm(u * 0.35 + seed, v * 0.35, 3) - 0.5) * 0.3 * D;
 				const shape = bowlShape(u, v, s, g) + lumps * (1 - s) * (1 - s);
-				h = Math.min(orig, Math.min(shape, P - 0.02));
-				zone = "bowl";
-			} else if (s < 1 + shoreW) {
-				const t = smooth((s - 1) / shoreW);
-				h = Math.min(orig, P + (Math.max(orig, P) - P) * t);
-				zone = t < 0.6 ? "shore" : "outside";
-			} else {
-				h = orig;
-				zone = "outside";
+				return [ Math.min(land, Math.min(shape, P - 0.02)), "bowl" ];
 			}
-		} else {
+			if (s < 1 + shoreW) {
+				const t = smooth((s - 1) / shoreW);
+				return [ Math.min(land, P + (Math.max(land, P) - P) * t), t < 0.6 ? "shore" : "outside" ];
+			}
+			return [ land, "outside" ];
+		};
+		if (u >= ud) [ h, zone ] = lakeSide();
+		else {
 			// Under an arch's bow (between u0 and its face) the canyon floor runs on level.
 			const d = Math.max(0, u0 - u);
-			// Canyon below the dam: never higher than a line falling away from the dam,
-			// and following the natural valley once that is lower.
-			// ...but never below the natural valley where the canyon leaves the carved patch, so
-			// there is no sill at its far end to trap the river, and the cut stays shallow where
-			// the valley below the dam is open.
-			const floorY = Math.min(orig - 0.12, Math.max(damFloor - 0.35 - 0.09 * d, canyonFloorMin + 0.012 * Math.max(0, CANYON_L - d)));
-			const cw = damHalf * 0.35 + 0.3 * d + 1.2 * smooth(d / (6 + 0.4 * Lu));
-			const canyon = floorY + Math.pow(Math.abs(v) / cw, 2) * (rim + 1 - floorY);
-			const keep = 1 - smooth((d - CANYON_L * 0.55) / (CANYON_L * 0.45));
-			h = orig + (Math.min(orig, canyon) - orig) * keep;
-			zone = Math.abs(v) < cw && keep > 0.5 ? "canyon" : "outside";
+			const vc = v - vMid(d);
+			const av = Math.abs(vc);
+			const fl = floorAt(d);
+			// A flat floor, then walls: at the dam they reach the crest just at its ends, and the
+			// canyon opens out going down. Ribs and gullies break them up away from the dam's face.
+			const open = damHalf + 0.16 * d;
+			const x = Math.max(0, av - FLOOR) / (open - FLOOR);
+			const n = fbm(u * 1.5 + seed * 0.7, v * 1.5, 4) - 0.47;
+			const rib = n * 1.5 * smooth(x / 0.5) * smooth((d + 0.35) / 1.1 + Math.max(0, x - 1) * 2);
+			const wall = fl + (crest - fl) * Math.pow(x, 0.92) * (1 + 0.35 * Math.max(0, x - 1)) + rib;
+			const canyon = x <= 0 ? fl : Math.max(fl, wall);
+			h = Math.min(Math.max(land, fl), canyon);
+			// Beside the dam's ends the ground runs on from the lake's side without a step.
+			const join = (1 - smooth(d / 1.1)) * smooth((av - gorge) / (damHalf - gorge + 0.15));
+			if (join > 0) h += (lakeSide()[0] - h) * join;
+			const keep = 1 - smooth((d - CANYON_L * 0.62) / (CANYON_L * 0.38));
+			h = land + (h - land) * keep;
+			zone = keep > 0.4 && canyon < land + 0.05 ? "canyon" : "outside";
 		}
-		// Abutments: ground beside the dam ends rises to just above the crest.
-		const du = Math.abs(u - u0);
-		const av = Math.abs(v);
-		if (du < 1.6 && av > damHalf * 0.8 && av < damHalf * 1.9) {
-			const k = smooth(1 - du / 1.6) * smooth(1 - Math.abs(av - damHalf * 1.2) / (damHalf * 0.7));
-			h = Math.max(h, h + (rim + 0.3 - h) * k * (rim + 0.3 > h ? 1 : 0));
-			if (k > 0.3) zone = "abutment";
+		if (Math.abs(u - u0) < 2 && Math.abs(v) > damHalf * 0.92 && Math.abs(v) < damHalf + 1.5 && zone === "outside") zone = "abutment";
+		if (spill && u > u0 - CANYON_L && u < u0 + 4) {
+			// The chute's bench: level across its width, steep rock cuts above and fill below.
+			const [ dist, y ] = chuteAt(u, v);
+			const e = Math.max(0, dist - spill.width * 1.35);
+			const bench = Math.min(Math.max(h, y - 0.12 - e * 2.6), y - 0.12 + e * 3.2);
+			if (Math.abs(bench - h) > 0.02 && (u < ud || s > 0.97 || bench < h)) {
+				h = u >= ud && s < 1 ? Math.min(h, bench) : bench;
+				if (u >= ud && h < P) zone = "bowl";
+				else if (e < 0.25) zone = "shore";
+				else if (zone === "outside") zone = "abutment";
+			}
 		}
+		if (u < u0 - run + 0.4 && u > u0 - run - 2.2) {
+			const d = u0 - u;
+			const e = Math.hypot(Math.max(0, pad.d0 - d, d - pad.d1), Math.max(0, Math.abs(v - pad.v(d)) - pad.w / 2));
+			const flat = Math.min(Math.max(h, pad.y - e * 3), pad.y + e * 3.4);
+			// (never into the river's bed)
+			if (Math.abs(v - vMid(d)) > FLOOR - 0.08) h = flat;
+			if (e < 0.1) zone = "shore";
+		}
+		// Under the dam itself and on the chute nothing grows: the same zone as a lake's bare edge.
+		if (u < ud && u > u0 - run && Math.abs(v) < damHalf && zone !== "bowl") zone = "shore";
 		return { h, zone };
+	}
+	// How much of a point is this lake's own (0..1): its water, shore, and the canyon below its dam.
+	function claim(u, v) {
+		if (u >= uDam(v)) return 1 - smooth((sOf(u, v) - 1.05) / 0.3);
+		const d = u0 - u;
+		return (1 - smooth((Math.abs(v - vMid(d)) - damHalf) / 1.5)) * (1 - smooth((d - CANYON_L + 2) / 3));
 	}
 
 	function weightAt(u, v) {
@@ -288,6 +440,15 @@ function makeBasin(r, maxCap, world) {
 		toLocal,
 		toWorld,
 		sOf,
+		claim,
+		spec,
+		spill,
+		pad,
+		run,
+		floorAt,
+		floorHalf: FLOOR,
+		midAt: vMid,
+		canyon: CANYON_L,
 		heightAtLocal,
 		heightAt(x, z) {
 			const [ u, v ] = toLocal(x, z);
@@ -347,8 +508,8 @@ function makeBasin(r, maxCap, world) {
 			break;
 		}
 	}
-	damHalf = vEdge * 1.12 + 0.3;
-	basin.dam = { u: u0, halfWidth: damHalf, crest: P + 0.35, bulge };
+	basin.vEdge = vEdge;
+	basin.dam = { u: u0, halfWidth: damHalf, crest, bulge };
 	basin.damU = uDam;
 	return basin;
 }

@@ -1,505 +1,786 @@
-// Dam models, merged into one vertex-coloured mesh: curved concrete arch and
-// gravity walls or trapezoidal earth/rockfill embankments, a crest road, spillway
-// (gated crest or abutment chute), a powerhouse, and instanced white-water foam.
+// Dam models. Each follows its real structure (damTypes.js): curved concrete walls with an overflow
+// or gated bays, or earth and rock embankments with benches, plus headworks and chute or a
+// morning-glory intake, powerhouse and white water. Sizes along the ground are world units;
+// heights are world units at the close view's vertical scale (CLOSE_V), so what is square there is
+// square in life. Everything big is one merged mesh; rails, lamps, hoists, yards and roads are a
+// second mesh per dam, built and drawn only close up on High quality.
 import { bulgeOf, damTypeOf, isConcrete, structureOf } from "./damTypes.js";
-import { hash2 } from "./world.js";
+import { CLOSE_V } from "./basins.js";
+import { damMaterial, MAT, photoTextures } from "./damMaterials.js";
+import { fbm, hash2 } from "./world.js";
 import { groundSurface } from "./outflowPaths.js";
 
-const SEGMENTS = 28;
+const UP = 1 / CLOSE_V; // local height of one world unit in the close view
+const DETAIL_DIST = 34;
+const FAR = 9; // "height over ground" of parts that never touch it
+const lerp = (a, b, t) => a + (b - a) * t;
 
-function builder(THREE) {
+function builder(THREE, index) {
 	const pos = [];
 	const col = [];
-	const matType = [];
-	const c = new THREE.Color();
-	const tri = (a, b, d, color, mt = 0) => {
-		pos.push(...a, ...b, ...d);
+	const mat = [];
+	const info = [];
+	const dam = [];
+	const tri = (p, q, r, color, mt, ip, iq, ir) => {
+		pos.push(...p, ...q, ...r);
+		info.push(...ip, ...iq, ...ir);
 		for (let i = 0; i < 3; i++) {
 			col.push(color.r, color.g, color.b);
-			matType.push(mt);
+			mat.push(mt);
+			dam.push(index.i);
 		}
 	};
-	const quad = (a, b, d, e, color, mt = 0) => {
-		tri(a, b, d, color, mt);
-		tri(a, d, e, color, mt);
+	const quad = (a, b, c, d, color, mt = 0, ia = [ 0, 0, FAR, 0 ], ib = ia, ic = ia, id = ia) => {
+		tri(a, b, c, color, mt, ia, ib, ic);
+		tri(a, c, d, color, mt, ia, ic, id);
 	};
 	return {
-		pos,
-		col,
-		matType,
-		c,
 		quad,
-		// Axis-aligned-in-plan box given centre, plan axes, size (sx along ax, sy vertical, sz along az) and colours.
-		box(center, ax, az, sx, sy, sz, side, top, sideMat = 0, topMat = sideMat) {
-			const [ x, y, z ] = center;
-			const p = (i, j, k) => [ x + ax[0] * i * sx / 2 + az[0] * k * sz / 2, y + j * sy, z + ax[1] * i * sx / 2 + az[1] * k * sz / 2 ];
-			quad(p(-1, 1, -1), p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), top, topMat);
-			quad(p(-1, 0, -1), p(1, 0, -1), p(1, 1, -1), p(-1, 1, -1), side, sideMat);
-			quad(p(1, 0, 1), p(-1, 0, 1), p(-1, 1, 1), p(1, 1, 1), side, sideMat);
-			quad(p(-1, 0, 1), p(-1, 0, -1), p(-1, 1, -1), p(-1, 1, 1), side, sideMat);
-			quad(p(1, 0, -1), p(1, 0, 1), p(1, 1, 1), p(1, 1, -1), side, sideMat);
+		tri,
+		get count() { return mat.length; },
+		geometry() {
+			const g = new THREE.BufferGeometry();
+			g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+			g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+			g.setAttribute("aMat", new THREE.Float32BufferAttribute(mat, 1));
+			g.setAttribute("aInfo", new THREE.Float32BufferAttribute(info, 4));
+			g.setAttribute("aDam", new THREE.Float32BufferAttribute(dam, 1));
+			g.computeVertexNormals();
+			return g;
 		},
 	};
 }
 
-export function createDams(THREE, data, basins, world = null, quality = "high") {
-	const surface = world ? groundSurface(basins, world) : null;
-	const B = builder(THREE);
-	const C = {
-		concrete: new THREE.Color(0xc2bbb0),
-		concreteLift: new THREE.Color(0xaaa296),
-		stain: new THREE.Color(0x827b70),
-		damp: new THREE.Color(0x6e685f),
-		parapet: new THREE.Color(0xd2cbc0),
-		chute: new THREE.Color(0x9b958a),
-		road: new THREE.Color(0x52524f),
-		riprap: new THREE.Color(0x8c8273),
-		riprapDark: new THREE.Color(0x635b50),
-		grass: new THREE.Color(0x847a5d),
-		rock: new THREE.Color(0x7c7468),
-		roof: new THREE.Color(0x4a4e54),
-		house: new THREE.Color(0xb6ae9f),
-		gate: new THREE.Color(0x3a424b),
-		window: new THREE.Color(0x27313b),
-		bridge: new THREE.Color(0xbab3a6),
+function colours(THREE) {
+	const c = (hex) => new THREE.Color(hex);
+	return {
+		concrete: c(0xb9b2a4), pale: c(0xc8c2b5), old: c(0x9d978a), chute: c(0xbdb7aa),
+		road: c(0x4c4c4a), gravel: c(0x9c8f7a), riprap: c(0x8f877a), rock: c(0x9b9080), soil: c(0x9a8462),
+		steel: c(0x59636b), gate: c(0x4d4a45), dark: c(0x15181b), rail: c(0xb8bcbd), pipe: c(0x8b9090),
+		house: c(0xc3bbaa), roof: c(0x77756f), window: c(0x2b3a45), white: c(0xe6e6e2), orange: c(0xc9672c),
+		car1: c(0x9a2f2a), car2: c(0xd8d8d4), car3: c(0x33475c),
 	};
-	const foamSpots = [];
-	const info = new Map();
-
-	for (const bs of basins.basins) {
-		const type = structureOf(damTypeOf(bs.r));
-		const concrete = isConcrete(type);
-		const hw = bs.dam.halfWidth;
-		const bulge = bulgeOf(bs.r);
-		const crest = bs.dam.crest;
-		const seed = bs.r.id.charCodeAt(0) * 31 + bs.r.id.charCodeAt(1);
-
-		const axisAt = (t) => {
-			const v = (t * 2 - 1) * hw;
-			const u = bs.dam.u + bulge * hw * (1 - (t * 2 - 1) ** 2);
-			return [ u, v ];
-		};
-		const groundAt = (u, v) => {
-			let h = Infinity;
-			for (const du of [ 0.25, 0, -0.3 ]) {
-				const [ x, z ] = bs.toWorld(u + du, v);
-				const s = basins.surfaceAt(x, z);
-				if (s) h = Math.min(h, s.h);
-			}
-			return h === Infinity ? crest - 1 : h;
-		};
-		const bottoms = [];
-		for (let i = 0; i <= SEGMENTS; i++) {
-			const [ u, v ] = axisAt(i / SEGMENTS);
-			bottoms.push(Math.min(crest - 0.15, groundAt(u, v) - 0.25));
-		}
-		const hMax = crest - Math.min(...bottoms);
-		const tc = concrete ? 0.06 * hMax + 0.12 : 0.1 * hMax + 0.18;
-		// Section across the wall, upstream -> downstream: [offset along -eu, height fraction].
-		const section = (h) => {
-			if (type === "arch") return [ [ 0, 0 ], [ 0, 1 ], [ tc, 1 ], [ 0.17 * hMax + 0.15, 0 ] ];
-			// Horizontal proportions are scaled down to match the terrain's vertical exaggeration.
-			if (concrete) return [ [ -0.03 * h, 0 ], [ 0, 1 ], [ tc, 1 ], [ 0.34 * h + tc, 0 ] ];
-			const k = type === "rockfill" ? 0.7 : 0.9;
-			return [ [ -k * h - tc, 0 ], [ -tc, 1 ], [ tc, 1 ], [ k * 0.9 * h + tc, 0 ] ];
-		};
-		const faceColor = (face, y, t, frac = 0.5) => {
-			const n = hash2(Math.round(t * 60) + seed, Math.round(y * 6));
-			if (face === 1) return B.c.copy(C.road);
-			if (concrete) {
-				const lift = Math.abs(Math.sin(y * 4.2)) > 0.93;
-				B.c.copy(lift ? C.concreteLift : C.concrete).multiplyScalar(0.96 + n * 0.06);
-				if (face === 2) {
-					// Weathering: vertical seep stains from the crest and a damp band at the toe.
-					const col = Math.round(t * SEGMENTS);
-					const stain = hash2(col + seed, 7) > 0.62 ? (0.25 + 0.35 * hash2(col, 3)) * (0.3 + 0.7 * frac) : 0;
-					B.c.lerp(C.stain, stain).lerp(C.damp, (1 - Math.min(1, frac * 5)) * 0.55);
-				}
-				return B.c;
-			}
-			if (type === "rockfill" || face === 0) return B.c.copy(C.riprap).lerp(C.riprapDark, 0.25 + n * 0.12);
-			// Earthfill downstream face: warm foothill earth/grass with subtle horizontal berms.
-			const berm = Math.abs(Math.sin(frac * Math.PI * 3)) < 0.09;
-			return B.c.copy(C.grass).lerp(C.rock, n * 0.22).multiplyScalar(berm ? 0.88 : 1);
-		};
-
-		const faceMat = (face) => {
-			if (face === 1) return 3;
-			if (concrete) return 0;
-			if (type === "rockfill" || face === 0) return 1;
-			return 2;
-		};
-		// Wall surface, face by face, with a few rows so colour noise reads as texture.
-		const ROWS = concrete ? 8 : 6;
-		const pt = (i, sx, frac) => {
-			const t = i / SEGMENTS;
-			const [ u, v ] = axisAt(t);
-			const y = bottoms[i] + frac * (crest - bottoms[i]);
-			const [ x, z ] = bs.toWorld(u - sx, v);
-			return [ x, y, z ];
-		};
-		for (let i = 0; i < SEGMENTS; i++) {
-			const s0 = section(crest - bottoms[i]);
-			const s1 = section(crest - bottoms[i + 1]);
-			for (let f = 0; f < 3; f++) {
-				const mt = faceMat(f);
-				for (let r = 0; r < ROWS; r++) {
-					const lerp = (s, k) => [ s[f][0] + (s[f + 1][0] - s[f][0]) * k, s[f][1] + (s[f + 1][1] - s[f][1]) * k ];
-					const a0 = lerp(s0, r / ROWS);
-					const a1 = lerp(s0, (r + 1) / ROWS);
-					const b0 = lerp(s1, r / ROWS);
-					const b1 = lerp(s1, (r + 1) / ROWS);
-					const p00 = pt(i, a0[0], a0[1]);
-					const p01 = pt(i, a1[0], a1[1]);
-					const p10 = pt(i + 1, b0[0], b0[1]);
-					const p11 = pt(i + 1, b1[0], b1[1]);
-					B.quad(p00, p10, p11, p01, faceColor(f, p00[1], i / SEGMENTS, (a0[1] + a1[1]) / 2), mt);
-				}
-			}
-		}
-		// End caps (buried in the abutments; match the dam's own material so earthfill ends never show grey concrete).
-		for (const i of [ 0, SEGMENTS ]) {
-			const s = section(crest - bottoms[i]);
-			const ps = s.map(([ sx, fr ]) => pt(i, sx, fr));
-			B.quad(ps[0], ps[1], ps[2], ps[3], concrete ? C.concreteLift : C.riprap, concrete ? 0 : 1);
-		}
-
-		// Parapet walls along both edges of the crest road (with real thickness so they read as solid concrete curbs).
-		const pOffs = concrete ? [ 0, tc ] : [ -tc, tc ];
-		const ph = 0.08 + 0.018 * hMax / 6;
-		const pw = Math.min(0.055, tc * 0.22);
-		for (let i = 0; i < SEGMENTS; i++) {
-			for (const off of pOffs) {
-				const p0 = pt(i, off, 1);
-				const p1 = pt(i + 1, off, 1);
-				const q0 = pt(i, off + (off <= 0 ? pw : -pw), 1);
-				const q1 = pt(i + 1, off + (off <= 0 ? pw : -pw), 1);
-				const up = (p) => [ p[0], p[1] + ph, p[2] ];
-				B.quad(p0, p1, up(p1), up(p0), C.parapet, 0);
-				B.quad(q1, q0, up(q0), up(q1), C.concreteLift, 0);
-				B.quad(up(p0), up(p1), up(q1), up(q0), C.parapet, 0);
-			}
-		}
-
-		const eu = bs.eu;
-		const ev = bs.ev;
-		const down = [ -eu[0], -eu[1] ];
-		const [ mu, mv ] = axisAt(0.5);
-		// The full run of the downstream face, down to the lake-bed depth it is built from.
-		const fullToe = section(crest - bottoms[SEGMENTS / 2])[3][0];
-		// The foot of the face as it shows: where the ground downstream stands high (a lake carved
-		// into flat country, as at Perris), the face goes under it well short of the full run, and a
-		// river started at the full run began out on bare ground. March down the face and stop
-		// where it comes within TOE_MARGIN of the ground (more on low quality, whose coarser grid
-		// rounds the ground up), so the river leaves from under what shows of the dam.
-		const TOE_MARGIN = quality === "low" ? 0.4 : 0.12;
-		// The drawn ground is interpolated over grid cells, so take the highest ground near the point.
-		const REACH = quality === "low" ? 0.6 : 0.35;
-		const groundNear = (x, z) => Math.max(surface(x, z), surface(x + REACH, z), surface(x - REACH, z), surface(x, z + REACH), surface(x, z - REACH));
-		const toe = (() => {
-			if (!surface) return fullToe;
-			const sec = section(crest - bottoms[SEGMENTS / 2]);
-			const d0 = sec[2][0];
-			const h = crest - bottoms[SEGMENTS / 2];
-			for (let k = 1; k <= 60; k++) {
-				const d = d0 + (fullToe - d0) * k / 60;
-				const [ gx, gz ] = bs.toWorld(mu - d, mv);
-				if (crest - h * k / 60 <= groundNear(gx, gz) + TOE_MARGIN) return d;
-			}
-			return fullToe;
-		})();
-		// Where the river leaves the dam: the foot of the downstream face, tucked just under it so
-		// the ribbon runs out from the concrete with no strip of bare ground between.
-		const TOE_OUT = 0.04;
-		const toePoint = (() => {
-			const [ x, z ] = bs.toWorld(mu - toe - TOE_OUT, mv);
-			return [ x, groundAt(mu - toe - TOE_OUT, mv) + 0.05, z ];
-		})();
-		// Where the river is routed from (the foot of the full run), so its course stays the same;
-		// outflow.js runs it straight in from toePoint.
-		const routeFrom = bs.toWorld(mu - fullToe - TOE_OUT, mv);
-		const faceBase = (() => {
-			const [ x, z ] = bs.toWorld(mu - toe, mv);
-			return [ x, groundAt(mu - toe, mv), z ];
-		})();
-		const scale = Math.max(0.6, hw / 4);
-
-		// Powerhouse at the toe: deep foundation plinth, main concrete turbine hall with dark bay
-		// windows, rooftop parapet, crane penthouse, and transformer/switchyard annex.
-		const [ phx, phz ] = bs.toWorld(mu - toe - 0.55 * scale, mv + hw * 0.25);
-		const phy = groundAt(mu - toe - 0.55 * scale, mv + hw * 0.25) - 0.05;
-		// Grounded concrete foundation skirt so the building never floats on sloped canyon banks.
-		B.box([ phx, phy - 0.42 * scale, phz ], ev, down, 0.98 * scale, 0.48 * scale, 0.58 * scale, C.concreteLift, C.concreteLift, 0, 0);
-		// Main turbine hall
-		B.box([ phx, phy, phz ], ev, down, 0.92 * scale, 0.46 * scale, 0.52 * scale, C.house, C.roof, 0, 4);
-		// Recessed turbine-bay windows along the downstream facade
-		const [ wx, wz ] = bs.toWorld(mu - toe - 0.81 * scale, mv + hw * 0.25);
-		B.box([ wx, phy + 0.14 * scale, wz ], ev, down, 0.72 * scale, 0.16 * scale, 0.04 * scale, C.window, C.window, 4, 4);
-		// Rooftop parapet trim (correctly proportioned: sx wide, sy low rim, sz deep)
-		B.box([ phx, phy + 0.46 * scale, phz ], ev, down, 0.96 * scale, 0.07 * scale, 0.56 * scale, C.parapet, C.roof, 0, 4);
-		// Raised gantry crane penthouse
-		const [ crx, crz ] = bs.toWorld(mu - toe - 0.52 * scale, mv + hw * 0.25 - 0.14 * scale);
-		B.box([ crx, phy + 0.53 * scale, crz ], ev, down, 0.44 * scale, 0.16 * scale, 0.28 * scale, C.concreteLift, C.roof, 0, 4);
-		// Downstream transformer / switchyard annex
-		const [ tbx, tbz ] = bs.toWorld(mu - toe - 0.88 * scale, mv + hw * 0.25 + 0.18 * scale);
-		B.box([ tbx, phy - 0.25 * scale, tbz ], ev, down, 0.46 * scale, 0.46 * scale, 0.26 * scale, C.chute, C.road, 0, 4);
-		// Embankment dams get a vertical concrete intake/control tower with an access footbridge to the crest.
-		if (!concrete) {
-			const itU = mu + 0.36 * scale;
-			const itV = mv - hw * 0.26;
-			const [ itx, itz ] = bs.toWorld(itU, itV);
-			const ity = Math.min(crest - 0.2, groundAt(itU, itV) - 0.35);
-			const towerH = Math.max(0.55 * scale, crest - ity + 0.26 * scale);
-			B.box([ itx, ity, itz ], ev, down, 0.22 * scale, towerH, 0.22 * scale, C.concrete, C.roof, 0, 4);
-			B.box([ itx, ity + towerH, itz ], ev, down, 0.26 * scale, 0.07 * scale, 0.26 * scale, C.concreteLift, C.roof, 0, 4);
-			// Slim access bridge from intake tower to crest road
-			const [ brx, brz ] = bs.toWorld((itU + mu) * 0.5, itV);
-			B.box([ brx, crest + 0.02, brz ], ev, down, 0.11 * scale, 0.06 * scale, Math.max(0.2, itU - mu), C.bridge, C.road, 0, 3);
-		}
-
-		let spillTop;
-		let spillBottom;
-		let chute = null;
-		let chuteWidth = 0;
-		let chuteClear = null;
-		if (concrete) {
-			// Gated crest spillway: weathered piers, dark steel radial gates between them, and a crest bridge deck.
-			for (let p = 0; p < 6; p++) {
-				const t = 0.38 + p * 0.048;
-				const [ u, v ] = axisAt(t);
-				const [ x, z ] = bs.toWorld(u - tc * 0.5, v);
-				B.box([ x, crest, z ], ev, down, 0.13 * scale, 0.22 * scale, tc * 1.12, C.concreteLift, C.parapet, 0, 0);
-				if (p < 5) {
-					const [ gu, gv ] = axisAt(t + 0.024);
-					const [ gx, gz ] = bs.toWorld(gu - tc * 0.58, gv);
-					B.box([ gx, crest - 0.02, gz ], ev, down, 0.048 * hw * 1.7, 0.16 * scale, tc * 0.42, C.gate, C.gate, 4, 4);
-				}
-			}
-			const [ bu, bv ] = axisAt(0.5);
-			const [ bx, bz ] = bs.toWorld(bu - tc * 0.5, bv);
-			B.box([ bx, crest + 0.22 * scale, bz ], ev, down, 0.26 * hw * 2.0, 0.06 * scale, tc * 1.18, C.bridge, C.road, 0, 3);
-			const [ u1, v1 ] = axisAt(0.5);
-			const [ x1, z1 ] = bs.toWorld(u1 - tc, v1);
-			spillTop = [ x1, crest, z1 ];
-			spillBottom = toePoint;
-		} else {
-			// Chute spillway down the right abutment.
-			const sv = hw * 1.08 + 0.3;
-			const pts = [];
-			const len = bs.Lu * 0.85;
-			const cw = 0.36 * scale;
-			// Highest ground under the chute's whole width, so its floor never dips into the slope.
-			const under = (u) => {
-				let h = -Infinity;
-				for (const dv of [ -cw * 1.1, -cw * 0.5, 0, cw * 0.5, cw * 1.1 ]) {
-					for (const du of [ -0.2, 0, 0.2 ]) {
-						const [ x, z ] = bs.toWorld(u + du, sv + dv);
-						const sfc = basins.surfaceAt(x, z);
-						h = Math.max(h, sfc ? sfc.h : groundAt(u, sv));
-					}
-				}
-				return h;
-			};
-			for (let k = 0; k <= 14; k++) {
-				const u = bs.dam.u - (len * k) / 14;
-				const g = under(u);
-				const y = k === 0 ? crest - 0.3 : Math.min(pts[k - 1][1] - 0.02, g + 0.12);
-				pts.push([ u, Math.max(y, g + 0.08) ]);
-			}
-			for (let k = 0; k < 14; k++) {
-				const [ ua, ya ] = pts[k];
-				const [ ub, yb ] = pts[k + 1];
-				const w = cw;
-				const P = (u, v, y) => {
-					const [ x, z ] = bs.toWorld(u, v);
-					return [ x, y, z ];
-				};
-				B.quad(P(ua, sv - w, ya), P(ua, sv + w, ya), P(ub, sv + w, yb), P(ub, sv - w, yb), B.c.copy(C.chute).multiplyScalar(0.94 + 0.08 * hash2(k, seed)), 0);
-				// Grounded training walls extending slightly below the floor so the chute never looks paper-thin.
-				B.quad(P(ua, sv - w, ya + 0.17), P(ua, sv - w, ya - 0.16), P(ub, sv - w, yb - 0.16), P(ub, sv - w, yb + 0.17), C.concreteLift, 0);
-				B.quad(P(ua, sv + w, ya - 0.16), P(ua, sv + w, ya + 0.17), P(ub, sv + w, yb + 0.17), P(ub, sv + w, yb - 0.16), C.concreteLift, 0);
-			}
-			const [ x0, z0 ] = bs.toWorld(pts[0][0], sv);
-			const [ x1, z1 ] = bs.toWorld(pts[14][0], sv);
-			spillTop = [ x0, pts[0][1] + 0.04, z0 ];
-			spillBottom = [ x1, pts[14][1] + 0.04, z1 ];
-			chute = pts.map(([ u, y ]) => {
-				const [ x, z ] = bs.toWorld(u, sv);
-				return [ x, y + 0.05, z ];
-			});
-			chuteWidth = 0.34 * scale;
-			chuteClear = Math.min(...pts.map(([ u, y ]) => y - under(u)));
-			// Headworks: grounded concrete weir, dark steel radial gates, weathered piers, and continuous bridge deck.
-			const [ hx, hz ] = bs.toWorld(pts[0][0] + 0.15, sv);
-			B.box([ hx, pts[0][1] - 0.32, hz ], ev, down, cw * 2.35, 0.56, 0.38, C.concreteLift, C.chute, 0, 0);
-			// Dark steel gates spanning the bays
-			B.box([ hx, pts[0][1] + 0.08, hz ], ev, down, cw * 1.95, 0.24, 0.22, C.gate, C.gate, 4, 4);
-			for (let g = -2; g <= 2; g++) {
-				const [ gx, gz ] = bs.toWorld(pts[0][0] + 0.15, sv + g * 0.17 * scale);
-				B.box([ gx, pts[0][1] + 0.08, gz ], ev, down, 0.075, 0.32, 0.42, C.concrete, C.concreteLift, 0, 0);
-			}
-			// Bridge deck across headworks piers
-			B.box([ hx, pts[0][1] + 0.39, hz ], ev, down, cw * 2.45, 0.06, 0.32, C.bridge, C.road, 0, 3);
-			// Grounded stilling basin at the foot with energy-dissipating baffle blocks.
-			const [ bx, bz ] = bs.toWorld(pts[14][0] - 0.3, sv);
-			B.box([ bx, pts[14][1] - 0.22, bz ], ev, down, cw * 2.8, 0.32, 0.9, C.concreteLift, C.chute, 0, 0);
-			for (const bo of [ -0.45, 0, 0.45 ]) {
-				const [ bfx, bfz ] = bs.toWorld(pts[14][0] - 0.22, sv + bo * cw);
-				B.box([ bfx, pts[14][1] + 0.08, bfz ], ev, down, 0.11 * scale, 0.12, 0.14, C.concrete, C.concreteLift, 0, 0);
-			}
-		}
-
-		// Foam: outlet below the dam, and the spillway when the lake is nearly full.
-		const [ ox, oz ] = bs.toWorld(mu - toe - 0.4 - 2.2 * scale, mv);
-		const outletEnd = [ ox, groundAt(mu - toe - 0.4 - 2.2 * scale, mv) + 0.06, oz ];
-		// Spill sheet only on a concrete dam's own face; chutes get a ribbon in outflow.js.
-		if (concrete) foamSpots.push({ id: bs.r.id, kind: "spill", a: spillTop, b: spillBottom, width: 0.18 * hw });
-		void outletEnd;
-		info.set(bs.r.id, {
-			type, crest, toePoint, center: bs.toWorld(mu, mv), height: hMax, scale, concrete,
-			// The powerhouse at the toe (wildlife keeps clear of it).
-			powerhouse: [ phx, groundAt(mu - toe - 0.55 * scale, mv + hw * 0.25) - 0.05, phz, 0.9 * scale, 0.5 * scale, 0.55 * scale ],
-			toeU: mu - toe - TOE_OUT, routeFrom, routeU: mu - fullToe - TOE_OUT, faceBase, spillTop, spillBottom, halfWidth: hw, groundAt, chute, chuteWidth, chuteClear,
-			lights: [ axisAt(0.02), axisAt(0.98) ].map(([ u, v ]) => {
-				const [ x, z ] = bs.toWorld(u - tc * 0.5, v);
-				return [ x, crest + 0.25, z ];
-			}).concat([ [ phx, groundAt(mu - toe - 0.55 * scale, mv + hw * 0.25) + 0.55 * scale, phz ] ]),
-		});
-	}
-
-	const geom = new THREE.BufferGeometry();
-	geom.setAttribute("position", new THREE.Float32BufferAttribute(B.pos, 3));
-	geom.setAttribute("color", new THREE.Float32BufferAttribute(B.col, 3));
-	geom.setAttribute("aMat", new THREE.Float32BufferAttribute(B.matType, 1));
-	geom.computeVertexNormals();
-	const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.03, side: THREE.DoubleSide });
-	// World-space procedural material detail + bump normals for every dam surface:
-	// 0 = weathered concrete (lifts, joints, seepage streaks), 1 = tumbled granite riprap boulders,
-	// 2 = terraced earthfill / foothill grass berms, 3 = asphalt crest road, 4 = dark steel / roof.
-	mat.onBeforeCompile = (sh) => {
-		sh.vertexShader = sh.vertexShader
-			.replace("#include <common>", "#include <common>\nattribute float aMat;\nvarying vec3 vDamW;\nvarying float vMat;")
-			.replace("#include <begin_vertex>", "#include <begin_vertex>\nvDamW = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvMat = aMat;");
-		sh.fragmentShader = sh.fragmentShader
-			.replace("#include <common>", `#include <common>
-varying vec3 vDamW;
-varying float vMat;
-float gDamBump;
-float dh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float dn(vec2 p) {
-	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
-	return mix(mix(dh(i), dh(i + vec2(1.0, 0.0)), f.x), mix(dh(i + vec2(0.0, 1.0)), dh(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-// Cellular rock/cobble height for upstream riprap & rockfill embankments.
-float dRock(vec2 p) {
-	vec2 i = floor(p); vec2 f = fract(p);
-	float d1 = 8.0, d2 = 8.0;
-	for (int y = -1; y <= 1; y++) {
-		for (int x = -1; x <= 1; x++) {
-			vec2 g = vec2(float(x), float(y));
-			vec2 o = vec2(dh(i + g), dh(i + g + vec2(17.3, 41.9)));
-			float d = length(g + o - f);
-			if (d < d1) { d2 = d1; d1 = d; }
-			else if (d < d2) { d2 = d; }
-		}
-	}
-	return clamp((d2 - d1) * 1.4, 0.0, 1.0);
-}`)
-			.replace("#include <color_fragment>", `#include <color_fragment>
-{
-	vec3 c = diffuseColor.rgb;
-	float along = vDamW.x * 0.72 + vDamW.z * 0.69;
-	float crossA = vDamW.x * 0.69 - vDamW.z * 0.72;
-	gDamBump = 0.0;
-	if (vMat < 0.5) {
-		// Weathered concrete: formwork lifts, vertical monolith joints, blotches, rain streaks.
-		float lift = smoothstep(0.45, 0.5, abs(fract(vDamW.y * 2.4) - 0.5));
-		float joint = smoothstep(0.482, 0.5, abs(fract(along * 0.58) - 0.5));
-		float blotch = dn(vec2(along * 1.1, vDamW.y * 0.9)) * 0.6 + dn(vec2(along * 3.4, vDamW.y * 2.8)) * 0.4;
-		float speck = dn(vec2(along * 26.0, vDamW.y * 26.0));
-		float streak = smoothstep(0.56, 0.92, dn(vec2(along * 6.5, vDamW.y * 0.35)));
-		float k = (0.88 + 0.18 * blotch) * (0.95 + 0.09 * speck) * (1.0 - 0.17 * lift - 0.13 * joint) * (1.0 - 0.16 * streak);
-		diffuseColor.rgb = c * k;
-		gDamBump = (blotch * 0.4 + speck * 0.3 - lift * 0.6 - joint * 0.5) * 0.22;
-	} else if (vMat < 1.5) {
-		// Riprap / rockfill: coarse angular granite boulders sampled isotropically in world space (no horizontal banding).
-		vec2 rp = vDamW.xz * 2.4 + vec2(vDamW.y * 1.15, -vDamW.y * 0.95);
-		float r1 = dRock(rp * 1.9);
-		float r2 = dRock(rp * 4.1 + 3.7);
-		float rock = r1 * 0.65 + r2 * 0.35;
-		float tone = dn(rp * 1.4 + 2.1);
-		vec3 warm = c * vec3(1.09, 1.04, 0.96);
-		vec3 cool = c * vec3(0.85, 0.88, 0.92);
-		vec3 stone = mix(cool, warm, tone);
-		diffuseColor.rgb = stone * (0.68 + 0.44 * smoothstep(0.06, 0.65, rock));
-		gDamBump = rock * 0.48;
-	} else if (vMat < 2.5) {
-		// Earthfill downstream face: compacted foothill soil, gentle drainage berms, natural grass patches.
-		vec2 ep = vDamW.xz * 1.2 + vec2(vDamW.y * 0.7, vDamW.y * 0.5);
-		float berm = smoothstep(0.42, 0.5, abs(fract(vDamW.y * 1.1) - 0.5));
-		float grass = dn(ep * 1.6) * 0.6 + dn(ep * 4.8) * 0.4;
-		float grain = dn(vDamW.xz * 14.0);
-		vec3 drySoil = c * vec3(1.06, 0.98, 0.86);
-		vec3 scrub = c * vec3(0.76, 0.84, 0.64);
-		vec3 col = mix(drySoil, scrub, smoothstep(0.35, 0.75, grass));
-		col *= (0.88 + 0.2 * grain) * (1.0 - 0.1 * berm);
-		diffuseColor.rgb = col;
-		gDamBump = (grain * 0.3 + grass * 0.2 - berm * 0.35) * 0.24;
-	} else if (vMat < 3.5) {
-		// Asphalt crest road: dark aggregate grain + subtle weathering.
-		float gr = dn(vDamW.xz * 18.0) * 0.6 + dn(vDamW.xz * 5.0) * 0.4;
-		diffuseColor.rgb = c * (0.86 + 0.24 * gr);
-		gDamBump = gr * 0.06;
-	} else {
-		// Steel radial gates / powerhouse roof / architectural bays: clean matte weathering, no moire.
-		float w = dn(vDamW.xz * 3.5 + vDamW.y * 2.0);
-		diffuseColor.rgb = c * (0.92 + 0.14 * w);
-		gDamBump = w * 0.04;
-	}
-}`)
-			.replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-{
-	vec3 dpx = dFdx(-vViewPosition);
-	vec3 dpy = dFdy(-vViewPosition);
-	float dbx = dFdx(gDamBump);
-	float dby = dFdy(gDamBump);
-	vec3 r1 = cross(dpy, normal);
-	vec3 r2 = cross(normal, dpx);
-	float det = dot(dpx, r1);
-	if (abs(det) > 1e-6) {
-		vec3 surfGrad = sign(det) * (dbx * r1 + dby * r2);
-		normal = normalize(abs(det) * normal - surfGrad * 0.28);
-	}
-}`);
-	};
-	const mesh = new THREE.Mesh(geom, mat);
+
+export function createDams(THREE, data, basins, world = null, quality = "high") {
+	const high = quality === "high";
+	const surface = world ? groundSurface(basins, world) : null;
+	const index = { i: 0 };
+	const B = builder(THREE, index);
+	const C = colours(THREE);
+	const info = new Map();
+	const spots = [];
+	const details = [];
+
+	basins.basins.forEach((bs, i) => {
+		index.i = i;
+		const dam = buildDam({ B, C, bs, basins, surface, quality, spots });
+		info.set(bs.r.id, dam.info);
+		if (high) details.push({ i, at: dam.info.center, build: dam.detail, mesh: null });
+	});
+
+	const night = { value: 0 };
+	const photo = photoTextures(THREE, quality);
+	const { mat, uniforms } = damMaterial(THREE, photo, { quality, night });
+	const mesh = new THREE.Mesh(B.geometry(), mat);
 	mesh.castShadow = true;
 	mesh.receiveShadow = true;
 
-	const foam = createFoam(THREE, foamSpots);
-	return { mesh, foam, info };
+	const foam = createFoam(THREE, spots, night);
+	return {
+		mesh, foam, info, photo,
+		// This month's water level of every lake (terrain.js keeps the texture) and how golden the grass is.
+		useLevels(tex) {
+			uniforms.uLevels.value = tex;
+		},
+		setGold(v) {
+			uniforms.uGrass.value = v;
+		},
+		// The small parts of the dams near the camera: built the first time one is close.
+		update(camera) {
+			for (const d of details) {
+				const far = Math.hypot(camera.position.x - d.at[0], camera.position.y, camera.position.z - d.at[1]);
+				const on = far < DETAIL_DIST;
+				if (on && !d.mesh) {
+					const b = builder(THREE, { i: d.i });
+					d.build(b);
+					d.mesh = new THREE.Mesh(b.geometry(), mat);
+					d.mesh.castShadow = d.mesh.receiveShadow = true;
+					mesh.add(d.mesh);
+					return; // at most one a frame
+				}
+				if (d.mesh) d.mesh.visible = on;
+			}
+		},
+	};
+}
+
+// Boxes and tubes placed in a dam's own coordinates: u up the lake, v across, y the ground's height.
+function shapes(B, bs) {
+	const at = (u, v, y) => {
+		const [ x, z ] = bs.toWorld(u, v);
+		return [ x, y, z ];
+	};
+	// A box standing on y0: `len` along the direction [du, dv], `wid` across it, `h` high (close-view units).
+	const box = (u, v, y0, dir, len, wid, h, side, top = side, sideMat = 0, topMat = sideMat, above = FAR) => {
+		const [ du, dv ] = dir;
+		const p = (i, j, k) => at(u + du * i * len / 2 - dv * k * wid / 2, v + dv * i * len / 2 + du * k * wid / 2, y0 + j * h * UP);
+		const I = (a, d) => [ a, d, above === FAR ? FAR : above + h - d, 0 ];
+		B.quad(p(-1, 1, -1), p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), top, topMat, I(0, 0), I(0, wid), I(len, wid), I(len, 0));
+		for (const k of [ -1, 1 ]) B.quad(p(-1, 0, k), p(1, 0, k), p(1, 1, k), p(-1, 1, k), side, sideMat, I(0, h), I(len, h), I(len, 0), I(0, 0));
+		for (const k of [ -1, 1 ]) B.quad(p(k, 0, -1), p(k, 0, 1), p(k, 1, 1), p(k, 1, -1), side, sideMat, I(len, h), I(len + wid, h), I(len + wid, 0), I(len, 0));
+	};
+	// A round pipe along points [u, v, y], radius r.
+	const tube = (pts, r, color, mt = MAT.STEEL, sides = 8) => {
+		const rings = pts.map((p, i) => {
+			const a = pts[Math.max(0, i - 1)];
+			const b = pts[Math.min(pts.length - 1, i + 1)];
+			const d = [ b[0] - a[0], b[1] - a[1], (b[2] - a[2]) * CLOSE_V ];
+			const l = Math.hypot(...d) || 1;
+			const [ tx, ty, tz ] = d.map((k) => k / l);
+			// Two directions square to the pipe: one level, one the rest.
+			const hl = Math.hypot(tx, ty) || 1;
+			const n1 = hl > 1e-3 ? [ -ty / hl, tx / hl, 0 ] : [ 1, 0, 0 ];
+			const n2 = [ ty * n1[2] - tz * n1[1], tz * n1[0] - tx * n1[2], tx * n1[1] - ty * n1[0] ];
+			return Array.from({ length: sides + 1 }, (_, k) => {
+				const c = Math.cos(k / sides * Math.PI * 2) * r;
+				const s = Math.sin(k / sides * Math.PI * 2) * r;
+				return at(p[0] + n1[0] * c + n2[0] * s, p[1] + n1[1] * c + n2[1] * s, p[2] + (n1[2] * c + n2[2] * s) * UP);
+			});
+		});
+		for (let i = 1; i < rings.length; i++) {
+			for (let k = 0; k < sides; k++) {
+				const I = (a, d) => [ a * 0.3, d * 0.05, FAR, 0 ];
+				B.quad(rings[i - 1][k], rings[i][k], rings[i][k + 1], rings[i - 1][k + 1], color, mt, I(i - 1, k), I(i, k), I(i, k + 1), I(i - 1, k + 1));
+			}
+		}
+	};
+	return { at, box, tube };
+}
+
+function buildDam({ B, C, bs, basins, surface, quality, spots }) {
+	const high = quality === "high";
+	const { r, spec, run, pad } = bs;
+	const type = structureOf(damTypeOf(r));
+	const concrete = isConcrete(type);
+	const arch = type === "arch";
+	const hw = bs.dam.halfWidth;
+	const crest = bs.dam.crest;
+	const u0 = bs.dam.u;
+	const bulge = bulgeOf(r);
+	const base = bs.floorAt(run);
+	const q = (crest - base) * CLOSE_V; // height over the river, close-view units
+	const m = Math.max(0.05, Math.min(0.1, q / 13)); // about 15 m: what small parts are sized by
+	const tc = concrete ? (arch ? 0.85 : 1.15) * m : 1.5 * m;
+	const { at, box, tube } = shapes(B, bs);
+	const h = (u, v) => {
+		const [ x, z ] = bs.toWorld(u, v);
+		const s = basins.surfaceAt(x, z);
+		return s ? s.h : crest - 1;
+	};
+
+	// The crest's line in plan: s runs -hw..hw across the valley.
+	const axisU = (s) => u0 + bulge * hw * (1 - (s / hw) ** 2);
+	const tangent = (s) => {
+		const d = -2 * bulge * s / hw;
+		const l = Math.hypot(d, 1);
+		return [ d / l, 1 / l ];
+	};
+	const length = (s) => s * (1 + 0.6 * bulge * bulge * (s / hw) ** 2);
+
+	// Overflow bays in the wall itself.
+	const overflow = concrete && spec.spill === "crest";
+	const sw = overflow ? Math.min(hw * 0.42, Math.max(hw * 0.16, spec.gates * (spec.drum ? 0.17 : 0.085))) : 0;
+	const notch = overflow ? (spec.drum ? 1.0 : 1.25) * m : 0;
+	const sill = crest - notch * UP;
+
+	// Downstream offset of the plain face at a drop below the crest (close-view units).
+	const slope = (run - tc) / Math.max(0.2, q - 0.1 * q);
+	const belly = arch ? 0.075 * q : 0;
+	const bow = (drop) => belly * Math.sin(Math.PI * Math.min(1, drop / q * 0.92));
+	const face = (drop) => {
+		if (arch) return tc + (run - tc) * Math.pow(Math.min(1.2, drop / q), 1.25) - bow(drop);
+		if (concrete) return tc + slope * Math.max(0, drop - 0.1 * q);
+		return 0;
+	};
+	const bed = Math.min(h(u0 + bulge * hw + 0.25, 0), h(u0 + bulge * hw + 1.2, 0)) - 0.3;
+	const deep = (crest - bed) * CLOSE_V;
+	const foot = q + 0.12;
+
+	// Section rows: [offset downstream, height, material, lake side], from the lake bed over the crest.
+	const rowsAt = (s) => {
+		const rows = [];
+		if (concrete) {
+			const over = overflow && Math.abs(s) < sw;
+			const N = high ? 6 : 3;
+			for (let k = 0; k < N; k++) {
+				const drop = deep * Math.pow(1 - k / N, 1.3) + (over ? notch : 0);
+				rows.push([ arch ? -bow(Math.min(q, drop)) : -0.03 * Math.max(0, drop - 0.3 * q), crest - drop * UP, 1 ]);
+			}
+			const M = high ? 15 : 7;
+			if (over) {
+				// A rounded overflow lip that runs into the line of the face.
+				for (let k = 0; k <= M + 1; k++) {
+					const t = Math.pow(k / (M + 1), 1.5);
+					const drop = notch + (foot - notch) * t;
+					const e = Math.min(1, (drop - notch) / (0.36 * (foot - notch)));
+					rows.push([ (face(drop) + 0.012) * Math.sqrt(e * (2 - e)), crest - drop * UP, 0 ]);
+				}
+			} else {
+				rows.push([ 0, crest, 1 ], [ tc, crest, 0 ]);
+				for (let k = 1; k <= M; k++) {
+					const drop = k === 1 ? 0.1 * q : 0.1 * q + (foot - 0.1 * q) * (k - 1) / (M - 1);
+					rows.push([ face(drop), crest - drop * UP, 0 ]);
+				}
+			}
+			return rows;
+		}
+		const upK = type === "rockfill" ? 1.6 : 2.5;
+		const N = high ? 5 : 2;
+		for (let k = 0; k < N; k++) {
+			const drop = deep * (1 - k / N);
+			rows.push([ -tc / 2 - upK * drop, crest - drop * UP, 1 ]);
+		}
+		rows.push([ -tc / 2, crest, 1 ], [ tc / 2, crest, 0 ]);
+		// The downstream slope, with level benches; rough where it is dumped rock.
+		const benches = type === "earthfill" ? [ 0.36, 0.7 ] : [ 0.5 ];
+		const bw = type === "earthfill" ? 0.085 : 0.06;
+		const k0 = (run - tc / 2 - benches.length * bw) / q;
+		const M = high ? 9 : 3;
+		let off = tc / 2;
+		let last = 0;
+		for (const b of [ ...benches, 1.1 ]) {
+			for (let k = 1; k <= M / (high ? 1 : 1); k++) {
+				const f = lerp(last, b, k / M);
+				rows.push([ off + (f - last) * q * k0, crest - f * q * UP, 0 ]);
+			}
+			off += (b - last) * q * k0;
+			if (b < 1) {
+				off += bw;
+				rows.push([ off, crest - b * q * UP, 0 ]);
+			}
+			last = b;
+		}
+		return rows;
+	};
+
+	// Stations across the valley, a little past both ends so the wall is keyed into the rock.
+	const stations = [];
+	{
+		const n = high ? 54 : 24;
+		const end = hw + 0.3;
+		for (let i = 0; i <= n; i++) stations.push(-end + 2 * end * i / n);
+		if (overflow) {
+			// Two stations either side of each edge of the overflow, so the step between them is sharp.
+			const keep = stations.filter((s) => Math.abs(Math.abs(s) - sw) > 0.04);
+			keep.push(-sw - 1e-4, -sw + 1e-4, sw - 1e-4, sw + 1e-4);
+			stations.length = 0;
+			stations.push(...keep.sort((a, b) => a - b));
+		}
+	}
+	const cols = stations.map((s) => {
+		const rows = rowsAt(s);
+		const uc = axisU(s);
+		const a = length(s);
+		let down = 0;
+		const top = rows.findIndex((p) => p[1] === (overflow && Math.abs(s) < sw ? sill : crest));
+		return rows.map(([ off, y, lake ], i) => {
+			if (i > top + 1) down += Math.hypot(off - rows[i - 1][0], (y - rows[i - 1][1]) * CLOSE_V);
+			let yy = y;
+			let oo = off;
+			if (type === "rockfill" && !lake && i > top + 1) {
+				const n = fbm(a * 5 + 3, down * 5, 3) - 0.45;
+				yy += n * 0.05 * UP;
+				oo += n * 0.03;
+			}
+			const u = uc - oo;
+			const g = lake || i <= top + 1 ? FAR : Math.max(0, (yy - h(u, s)) * CLOSE_V);
+			return { p: at(u, s, yy), i: [ a, lake ? (crest - y) * CLOSE_V : down, g, lake ], y, off: oo };
+		});
+	});
+	const crestRow = cols[0].findIndex((c) => c.y === crest);
+	const faceMat = concrete ? MAT.CONCRETE : type === "rockfill" ? MAT.ROCKFILL : MAT.EARTH;
+	const faceCol = concrete ? C.concrete : type === "rockfill" ? C.rock : C.soil;
+	for (let i = 1; i < cols.length; i++) {
+		const mid = Math.abs(stations[i] + stations[i - 1]) / 2;
+		const over = overflow && mid < sw;
+		if (cols[i].length !== cols[i - 1].length) continue; // the step at the overflow's edge: walls below
+		for (let k = 1; k < cols[i].length; k++) {
+			const [ a, b, c, d ] = [ cols[i - 1][k - 1], cols[i][k - 1], cols[i][k], cols[i - 1][k] ];
+			// Skip what lies deep under the ground.
+			const lake = a.i[3] && d.i[3];
+			const isRoad = !over && k - 1 === crestRow;
+			const mt = isRoad ? MAT.ROAD : lake ? (concrete ? MAT.CONCRETE : MAT.RIPRAP) : faceMat;
+			const color = isRoad ? C.road : lake ? (concrete ? C.concrete : C.riprap) : over ? C.pale : faceCol;
+			B.quad(a.p, b.p, c.p, d.p, color, mt, a.i, b.i, c.i, d.i);
+		}
+	}
+
+	// The crest's edges: parapet walls, both sides, bridging the overflow with a deck.
+	const pw = 0.13 * m;
+	const ph = 0.24 * m;
+	const edges = concrete ? [ [ 0, 1 ], [ tc, -1 ] ] : [ [ -tc / 2, 1 ], [ tc / 2, -1 ] ];
+	const ns = high ? 40 : 16;
+	const strip = (off0, off1, y0, y1, color, mt, from = -hw - 0.1, to = hw + 0.1, n = ns) => {
+		// A bar with a rectangular section following the crest's line.
+		for (let i = 0; i < n; i++) {
+			const [ s0, s1 ] = [ lerp(from, to, i / n), lerp(from, to, (i + 1) / n) ];
+			const p = (s, off, y) => at(axisU(s) - off, s, y);
+			const [ a0, a1 ] = [ length(s0), length(s1) ];
+			const hh = (y1 - y0) * CLOSE_V;
+			B.quad(p(s0, off0, y1), p(s1, off0, y1), p(s1, off1, y1), p(s0, off1, y1), color, mt, [ a0, 0, FAR, 0 ], [ a1, 0, FAR, 0 ], [ a1, 0.02, FAR, 0 ], [ a0, 0.02, FAR, 0 ]);
+			for (const o of [ off0, off1 ]) B.quad(p(s0, o, y0), p(s1, o, y0), p(s1, o, y1), p(s0, o, y1), color, mt, [ a0, hh, FAR, 0 ], [ a1, hh, FAR, 0 ], [ a1, 0, FAR, 0 ], [ a0, 0, FAR, 0 ]);
+		}
+	};
+	if (concrete) for (const [ off, dir ] of edges) strip(off, off + dir * pw, crest, crest + ph * UP, C.pale, 0);
+
+	const lights = [];
+	if (overflow) buildOverflow();
+	function buildOverflow() {
+		const n = spec.gates;
+		const deckH = 0.22 * m;
+		// Road deck over the bays, on piers.
+		strip(-0.01, tc + 0.01, crest - deckH * UP, crest, C.road, MAT.ROAD, -sw, sw, high ? 12 : 4);
+		const pier = Math.min(0.24 * m, sw * 2 / n * 0.2);
+		const bay = (2 * sw - pier) / n;
+		for (let k = 0; k <= n; k++) {
+			const s = -sw + pier / 2 + k * bay;
+			const u = axisU(s);
+			// Upstream nose to the gate's pivot, standing on the overflow lip.
+			box(u - tc * 0.42, s, sill - 0.35 * m * UP, [ 1, 0 ], tc * 1.25, pier, notch + 0.33 * m, C.pale, C.pale, 0, 0);
+			if (high) box(u - tc * 1.12, s, sill - 0.9 * m * UP, [ 1, 0 ], tc * 0.6, pier * 0.9, notch * 0.95 + 0.5 * m, C.concrete, C.concrete, 0, 0);
+		}
+		for (let k = 0; k < n; k++) {
+			const s = -sw + pier / 2 + (k + 0.5) * bay;
+			const wide = bay - pier;
+			const u = axisU(s);
+			// Radial gate: a curved steel skin; a drum gate is a lower, fuller curve.
+			const R = high ? 5 : 2;
+			const gh = spec.drum ? notch * 0.55 : notch * 0.82;
+			for (let i = 0; i < R; i++) {
+				const arc = (t) => [ u - tc * (0.3 - 0.22 * Math.sin(Math.PI * (0.15 + 0.7 * t))) , sill + gh * UP * t ];
+				const [ ua, ya ] = arc(i / R);
+				const [ ub, yb ] = arc((i + 1) / R);
+				B.quad(at(ua, s - wide / 2, ya), at(ua, s + wide / 2, ya), at(ub, s + wide / 2, yb), at(ub, s - wide / 2, yb), C.gate, MAT.STEEL, [ s, 0.1, FAR, 0 ], [ s + wide, 0.1, FAR, 0 ], [ s + wide, 0, FAR, 0 ], [ s, 0, FAR, 0 ]);
+			}
+		}
+		// Training walls down both sides of the overflow, and on past the foot along the stilling basin.
+		const thick = 0.24 * m;
+		const tall = 0.42 * m;
+		for (const side of [ -1, 1 ]) {
+			const M = high ? 16 : 7;
+			const s = side * (sw + thick / 2);
+			const u = axisU(s);
+			const row = (k) => {
+				const drop = 0.25 * m + (foot - 0.25 * m) * k / M;
+				const f = face(drop);
+				return [ f - 0.1, f + tall, crest - drop * UP, drop ];
+			};
+			for (let k = 0; k < M; k++) {
+				const [ a, b ] = [ row(k), row(k + 1) ];
+				for (const o of [ -thick / 2, thick / 2 ]) {
+					B.quad(at(u - a[0], s + o, a[2]), at(u - a[1], s + o, a[2]), at(u - b[1], s + o, b[2]), at(u - b[0], s + o, b[2]), C.concrete, 0,
+						[ a[0], a[3], FAR, 0 ], [ a[1], a[3], FAR, 0 ], [ b[1], b[3], FAR, 0 ], [ b[0], b[3], FAR, 0 ]);
+				}
+				B.quad(at(u - a[1], s - thick / 2, a[2]), at(u - a[1], s + thick / 2, a[2]), at(u - b[1], s + thick / 2, b[2]), at(u - b[1], s - thick / 2, b[2]), C.pale, 0,
+					[ s, a[3], FAR, 0 ], [ s + thick, a[3], FAR, 0 ], [ s + thick, b[3], FAR, 0 ], [ s, b[3], FAR, 0 ]);
+			}
+			box(u - run - 0.3, s, base - 0.3, [ 1, 0 ], 0.72, thick, 0.3 * UP * CLOSE_V * CLOSE_V + 1.1 * m, C.old, C.pale, 0, 0);
+		}
+	}
+
+	// ---- Where the river leaves, unchanged for outflow.js: the foot of the face as it shows. ----
+	const muAxis = axisU(0);
+	const TOE_MARGIN = quality === "low" ? 0.3 : 0.05;
+	const mids = cols[stations.reduce((b, s, i) => (Math.abs(s) < Math.abs(stations[b]) ? i : b), 0)];
+	const toe = (() => {
+		const lo = mids.length - 1;
+		for (let k = 1; k < mids.length; k++) {
+			const [ a, b ] = [ mids[k - 1], mids[k] ];
+			if (a.i[3] || b.i[3] || k <= crestRow + 1) continue;
+			for (let t = 0; t <= 1; t += 0.05) {
+				const off = lerp(a.off, b.off, t);
+				const [ x, z ] = bs.toWorld(muAxis - off, 0);
+				const g = surface ? surface(x, z) : h(muAxis - off, 0);
+				if (off > tc * 1.05 && lerp(a.y, b.y, t) <= g + TOE_MARGIN) return off;
+			}
+		}
+		return mids[lo].off;
+	})();
+	const TOE_OUT = 0.04;
+	const groundAt = (u, v) => Math.min(h(u + 0.05, v), h(u, v), h(u - 0.1, v));
+	const point = (u, v, dy = 0) => {
+		const [ x, z ] = bs.toWorld(u, v);
+		return [ x, groundAt(u, v) + dy, z ];
+	};
+	const toePoint = point(muAxis - toe - TOE_OUT, 0, 0.05);
+	const faceBase = point(muAxis - toe, 0);
+	const scale = Math.max(0.6, hw / 4);
+
+	// ---- Powerhouse on its levelled bank. ----
+	const units = Math.max(2, spec.penstocks || (concrete ? 3 : 2));
+	const ph0 = { len: Math.min(pad.d1 - pad.d0 - 0.16, 0.2 + units * 0.15), wid: 0.2, h: Math.max(0.15, 2.1 * m) };
+	const phD = pad.d0 + 0.1 + ph0.len / 2;
+	const phU = u0 - phD;
+	const phV = pad.v(phD) - pad.side * (pad.w / 2 - ph0.wid / 2 - 0.02);
+	const phY = pad.y;
+	const phTop = phY + ph0.h * UP;
+	{
+		const { len, wid } = ph0;
+		const L = [ 1, 0 ];
+		// Substructure down into the river, with the dark mouths of the draft tubes.
+		box(phU, phV - pad.side * 0.015, base - 0.5, L, len + 0.03, wid + 0.05, (phY - base + 0.5) * CLOSE_V + 0.006, C.old, C.concrete, 0, 0, 0);
+		for (let k = 0; k < units; k++) {
+			const u = phU + (k - (units - 1) / 2) * len / units;
+			box(u, phV - pad.side * (wid / 2 + 0.04), base + 0.02, L, len / units * 0.55, 0.012, Math.max(0.02, (phY - base) * CLOSE_V * 0.62), C.dark, C.old, MAT.STEEL, 0);
+		}
+		// Generator hall: a plain concrete box in tall bays, glass between them, cornice and flat roof.
+		box(phU, phV, phY, L, len, wid, ph0.h, C.house, C.roof, 0, MAT.STEEL);
+		const bays = units * 2 + 1;
+		for (const side of [ -1, 1 ]) {
+			for (let k = 0; k < bays; k++) {
+				const u = phU + (k + 0.5 - bays / 2) * len / bays;
+				box(u, phV + side * wid / 2, phY + ph0.h * 0.28 * UP, L, len / bays * 0.62, 0.006, ph0.h * 0.5, C.window, C.window, MAT.WINDOW, MAT.WINDOW);
+			}
+		}
+		box(phU + len / 2, phV, phY + ph0.h * 0.28 * UP, [ 0, 1 ], wid * 0.6, 0.006, ph0.h * 0.5, C.window, C.window, MAT.WINDOW);
+		box(phU - len / 2, phV, phY, [ 0, 1 ], wid * 0.4, 0.008, ph0.h * 0.6, C.steel, C.steel, MAT.STEEL);
+		for (const side of [ -1, 1 ]) box(phU, phV + side * wid / 2, phTop, L, len + 0.02, 0.014, 0.014, C.pale, C.pale, 0);
+		for (const side of [ -1, 1 ]) box(phU + side * len / 2, phV, phTop, [ 0, 1 ], wid + 0.014, 0.014, 0.014, C.pale, C.pale, 0);
+		// Lower service bay behind, toward the hill.
+		box(phU + len * 0.18, phV + pad.side * (wid / 2 + 0.035), phY, L, len * 0.5, 0.07, ph0.h * 0.55, C.house, C.roof, 0, MAT.STEEL);
+	}
+
+	// ---- Spillway. ----
+	let spillTop = null;
+	let spillBottom = toePoint;
+	let chute = null;
+	let chuteWidth = 0;
+	let chuteClear = null;
+	const S = bs.spill;
+	if (S) {
+		const w = S.width;
+		const pts = S.pts.slice(S.head);
+		const dirAt = (i) => {
+			const a = pts[Math.max(0, i - 1)];
+			const b = pts[Math.min(pts.length - 1, i + 1)];
+			const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+			return [ (b[0] - a[0]) / l, (b[1] - a[1]) / l ];
+		};
+		const wall = 0.6 * m;
+		const thick = 0.02;
+		let run2 = 0;
+		const rows = pts.map(([ u, v, y ], i) => {
+			const [ du, dv ] = dirAt(i);
+			if (i) run2 += Math.hypot(u - pts[i - 1][0], v - pts[i - 1][1], (y - pts[i - 1][2]) * CLOSE_V);
+			// The last stretch turns up into the flip bucket.
+			const flip = Math.max(0, (i - (pts.length - 3)) / 2);
+			const yy = y + flip * flip * 0.05 * UP;
+			const P = (k, dy) => at(u - dv * k, v + du * k, yy + dy * UP);
+			return { P, run: run2, y: yy, u, v };
+		});
+		for (let i = 1; i < rows.length; i++) {
+			const [ a, b ] = [ rows[i - 1], rows[i] ];
+			const I = (x, d, g = FAR) => [ x, d, g, 0 ];
+			B.quad(a.P(-w, 0), a.P(w, 0), b.P(w, 0), b.P(-w, 0), C.chute, 0, I(0, a.run), I(2 * w, a.run), I(2 * w, b.run), I(0, b.run));
+			for (const k of [ -1, 1 ]) {
+				const [ in_, out ] = [ k * w, k * (w + thick) ];
+				B.quad(a.P(in_, 0), b.P(in_, 0), b.P(in_, wall), a.P(in_, wall), C.concrete, 0, I(a.run, wall), I(b.run, wall), I(b.run, 0), I(a.run, 0));
+				B.quad(a.P(in_, wall), b.P(in_, wall), b.P(out, wall), a.P(out, wall), C.pale, 0, I(a.run, 0), I(b.run, 0), I(b.run, thick), I(a.run, thick));
+				B.quad(a.P(out, wall), b.P(out, wall), b.P(out, -0.3), a.P(out, -0.3), C.concrete, 0, I(a.run, 0), I(b.run, 0), I(b.run, 0.4, 0.05), I(a.run, 0.4, 0.05));
+			}
+		}
+		// Foot: the bucket's end wall, with teeth that break up the jet.
+		const e = rows[rows.length - 1];
+		const de = dirAt(pts.length - 1);
+		B.quad(e.P(-w - thick, 0), e.P(w + thick, 0), e.P(w + thick, -0.35), e.P(-w - thick, -0.35), C.old, 0, [ 0, 0, 0.2, 0 ], [ 2 * w, 0, 0.2, 0 ], [ 2 * w, 0.35, 0, 0 ], [ 0, 0.35, 0, 0 ]);
+		for (let k = 0; k < 4; k++) {
+			const o = (k - 1.5) * w * 0.52;
+			box(e.u - de[0] * 0.05 - de[1] * o, e.v - de[1] * 0.05 + de[0] * o, e.y, de, 0.07, w * 0.26, 0.04, C.concrete, C.pale, 0);
+		}
+		// Headworks at the lake end: piers, radial gates between them, a road deck and hoist houses.
+		const dh = dirAt(0);
+		const acr = [ -dh[1], dh[0] ];
+		const [ hu, hv, hy ] = pts[0];
+		const n = spec.gates;
+		const topY = crest + 0.05;
+		const tall = Math.max(0.1, (topY - hy) * CLOSE_V);
+		const pierW = Math.min(0.03, w * 2 / n * 0.24);
+		for (let k = 0; k <= n; k++) {
+			const o = lerp(-w - 0.005, w + 0.005, k / n);
+			box(hu + acr[0] * o - dh[0] * 0.04, hv + acr[1] * o - dh[1] * 0.04, hy - 0.4, dh, 0.26, k % n ? pierW : 0.045, tall + 0.4 * CLOSE_V, C.concrete, C.pale, 0, 0);
+		}
+		for (let k = 0; k < n; k++) {
+			const o = lerp(-w, w, (k + 0.5) / n);
+			box(hu + acr[0] * o - dh[0] * 0.02, hv + acr[1] * o - dh[1] * 0.02, hy, acr, w * 2 / n - pierW, 0.02, tall * 0.62, C.gate, C.gate, MAT.STEEL);
+		}
+		box(hu - dh[0] * 0.09, hv - dh[1] * 0.09, topY, acr, 2 * w + 0.1, 0.1, 0.016, C.pale, C.road, 0, MAT.ROAD);
+		box(hu + dh[0] * 0.03, hv + dh[1] * 0.03, topY + 0.02, acr, 2 * w + 0.04, 0.035, 0.05, C.house, C.roof, 0, MAT.STEEL);
+		// Wing walls reaching out into the approach channel, tied to the rock.
+		for (const k of [ -1, 1 ]) box(hu + acr[0] * k * (w + 0.05) - dh[0] * 0.3, hv + acr[1] * k * (w + 0.05) - dh[1] * 0.3, hy - 0.5, dh, 0.42, 0.04, tall + 0.5 * CLOSE_V, C.concrete, C.pale, 0, 0);
+		chute = rows.map((p) => {
+			const [ x, z ] = bs.toWorld(p.u, p.v);
+			return [ x, p.y + 0.05, z ];
+		});
+		chuteWidth = w * 0.94;
+		// The least the floor stands above the ground, over its whole width.
+		chuteClear = Infinity;
+		rows.forEach((p, i) => {
+			const [ du, dv ] = dirAt(i);
+			for (const k of [ -1, -0.5, 0, 0.5, 1 ]) chuteClear = Math.min(chuteClear, p.y - h(p.u - dv * w * k, p.v + du * w * k));
+		});
+		spillTop = chute[0];
+		spillBottom = chute[chute.length - 1];
+	} else if (spec.spill === "glory") {
+		// Morning glory: a round concrete lip at the full-lake level, a shaft, and a portal at the foot.
+		const gr = Math.max(0.13, Math.min(0.2, 0.09 * hw));
+		const side = -pad.side;
+		const gu = muAxis + (concrete ? 0.55 : 1.1) + gr;
+		const gv = side * hw * 0.34;
+		const n = high ? 28 : 14;
+		const rings = [ [ gr * 1.02, -0.16 ], [ gr * 1.12, -0.03 ], [ gr * 1.06, 0.004 ], [ gr * 0.9, -0.004 ], [ gr * 0.68, -0.06 ], [ gr * 0.55, -0.16 ], [ gr * 0.5, -0.4 ] ];
+		const P = (k, a) => at(gu + Math.cos(a) * rings[k][0], gv + Math.sin(a) * rings[k][0], bs.P + rings[k][1] * UP);
+		for (let k = 1; k < rings.length; k++) {
+			for (let i = 0; i < n; i++) {
+				const [ a, b ] = [ i / n * Math.PI * 2, (i + 1) / n * Math.PI * 2 ];
+				B.quad(P(k - 1, a), P(k - 1, b), P(k, b), P(k, a), k > 4 ? C.dark : C.pale, k > 5 ? MAT.STEEL : 0, [ a * gr, k * 0.05, FAR, 0 ], [ b * gr, k * 0.05, FAR, 0 ], [ b * gr, k * 0.05 + 0.05, FAR, 0 ], [ a * gr, k * 0.05 + 0.05, FAR, 0 ]);
+			}
+		}
+		const bedY = Math.min(h(gu, gv), bs.P - 1) - 0.3;
+		tube([ [ gu, gv, bedY ], [ gu + 1e-3, gv, bs.P - 0.13 * UP ] ], gr * 0.62, C.concrete, 0, high ? 16 : 8);
+		spots.push({ id: r.id, kind: "spill", shape: "glory", at: at(gu, gv, bs.P + 0.012), r: gr });
+		// The tunnel's portal beside the river, its jet dropping into the pool.
+		const pd = run + 0.35;
+		const pv = bs.midAt(pd) + side * (bs.floorHalf + 0.12);
+		const py = bs.floorAt(pd) + 0.12;
+		const inward = [ -0.35, side * 0.94 ];
+		box(u0 - pd - inward[0] * 0.12, pv + inward[1] * 0.12, py - 0.4, inward, 0.34, 0.3, 0.2 + 0.4 * CLOSE_V, C.concrete, C.pale, 0, 0, 0.02);
+		box(u0 - pd + inward[0] * 0.055, pv - inward[1] * 0.055, py, inward, 0.02, 0.17, 0.11, C.dark, C.dark, MAT.STEEL);
+		spillTop = at(u0 - pd, pv - side * 0.06, py + 0.12);
+		spillBottom = at(u0 - pd - 0.18, bs.midAt(pd) + side * 0.2, bs.floorAt(pd) + 0.14);
+		spots.push({ id: r.id, kind: "spill", shape: "jet", a: spillTop, b: spillBottom, width: 0.2 });
+	} else {
+		// White water over the wall itself, bay by bay, following the overflow's own curve.
+		const at0 = stations.findIndex((s) => s > -sw && s < sw);
+		const inner = stations.map((s, i) => i).filter((i) => Math.abs(stations[i]) < sw && i >= at0);
+		const lip = cols[inner[0]].findIndex((c) => c.y === sill);
+		spots.push({ id: r.id, kind: "spill", shape: "sheet", gates: spec.gates, cols: inner.map((i) => ({ s: stations[i] / sw, rows: cols[i].slice(lip) })) });
+		spillTop = at(axisU(0) - tc, 0, sill);
+	}
+
+	// ---- Intake tower in the lake with its footbridge (embankments), or on the wall's lake face. ----
+	if (!concrete) {
+		const tv = pad.side * hw * 0.42;
+		const tu = axisU(tv) + tc / 2 + (type === "rockfill" ? 0.75 : 1.15) * Math.min(1, q);
+		const y0 = Math.min(h(tu, tv), crest - 1) - 0.3;
+		const top = crest + 0.05;
+		const tw = 1.15 * m;
+		box(tu, tv, y0, [ 1, 0 ], tw, tw, (top - y0) * CLOSE_V, C.concrete, C.pale, 0, 0);
+		box(tu, tv, top, [ 1, 0 ], tw * 1.25, tw * 1.25, 0.012, C.pale, C.pale, 0, 0);
+		box(tu, tv, top + 0.03, [ 1, 0 ], tw * 0.8, tw * 0.8, 0.8 * m, C.house, C.roof, 0, MAT.STEEL);
+		const reach = tu - axisU(tv) - tc / 2;
+		box(axisU(tv) + tc / 2 + reach / 2, tv, crest - 0.02 * UP, [ 1, 0 ], reach, 0.35 * m, 0.02, C.steel, C.road, MAT.STEEL, MAT.ROAD);
+		for (const f of [ 0.33, 0.66 ]) box(axisU(tv) + tc / 2 + reach * f, tv, crest - 1.3 * f * reach * UP, [ 1, 0 ], 0.2 * m, 0.25 * m, 1.3 * f * reach - 0.02, C.concrete, C.concrete, 0);
+	} else {
+		// Trash racks and gate slots on the lake face, over the penstock intakes.
+		const n = Math.max(1, spec.penstocks);
+		for (let k = 0; k < n; k++) {
+			const s = pad.side * (sw + 0.24 + k * 1.7 * m);
+			if (Math.abs(s) > hw * 0.8) break;
+			box(axisU(s) + 0.3 * m, s, crest - Math.min(deep * 0.8, q * 0.9) * UP, tangent(s), 1.1 * m, 0.6 * m, Math.min(deep * 0.8, q * 0.9) + 0.02, C.old, C.pale, 0, 0);
+		}
+		// Lift towers on the crest either side of the overflow.
+		const count = spec.towers || (spec.small ? 0 : 1);
+		for (let k = 0; k < count; k++) {
+			const s = (k ? -1 : 1) * pad.side * (sw + 0.16 + 0.5 * m);
+			const [ tx, ty ] = tangent(s);
+			const u = axisU(s) - tc * 0.42;
+			box(u, s, crest, [ tx, ty ], 0.95 * m, 0.75 * m, 1.35 * m, C.pale, C.roof, 0, 0);
+			box(u, s, crest + 1.35 * m * UP, [ tx, ty ], 1.08 * m, 0.88 * m, 0.1 * m, C.pale, C.pale, 0, 0);
+			box(u - 0.38 * m, s, crest + 0.35 * m * UP, [ tx, ty ], 0.25 * m, 0.03 * m, 0.7 * m, C.window, C.window, MAT.WINDOW);
+		}
+	}
+
+	// ---- Penstocks down the face to the powerhouse (Shasta's five are its signature). ----
+	if (concrete && spec.penstocks) {
+		const n = spec.penstocks;
+		const pr = 0.24 * m;
+		for (let k = 0; k < n; k++) {
+			const s0 = pad.side * (sw + 0.3 + k * Math.min(3.2 * pr, (hw * 0.62 - sw - 0.3) / n));
+			const uEnd = phU + ph0.len / 2 - (k + 0.5) * ph0.len / n;
+			const vEnd = phV + pad.side * (ph0.wid / 2 + 0.06);
+			const pts = [];
+			const start = arch ? 0.5 : 0.42;
+			for (let j = 0; j <= 8; j++) {
+				const t = j / 8;
+				const drop = q * (start + (0.88 - start) * t);
+				pts.push([ axisU(s0) - face(drop) - pr * 0.75, s0, crest - drop * UP ]);
+			}
+			// Off the foot of the wall, over the rock behind the yard, into the building's back.
+			const a = pts[pts.length - 1];
+			for (let j = 1; j <= 7; j++) {
+				const t = j / 7;
+				const u = lerp(a[0], uEnd, t);
+				const v = lerp(a[1], vEnd, t * t * (3 - 2 * t));
+				pts.push([ u, v, Math.max(h(u, v) + pr * 1.3 * UP, lerp(a[2], phY + 0.25 * ph0.h * UP, t)) ]);
+			}
+			pts.push([ uEnd, phV, phY + 0.2 * ph0.h * UP ]);
+			tube(pts, pr, C.pipe, MAT.STEEL, high ? 10 : 6);
+		}
+	}
+
+	// Lamps along the crest and the powerhouse, for the night view (drawn by outflow.js).
+	const lampAt = [];
+	const nl = high ? Math.max(6, Math.round(hw * 3.2)) : 2;
+	for (let k = 0; k < nl; k++) {
+		const s = lerp(-hw * 0.97, hw * 0.97, nl > 1 ? k / (nl - 1) : 0.5);
+		lampAt.push(s);
+		lights.push(at(axisU(s) - (concrete ? tc * 0.9 : tc * 0.45), s, crest + 0.9 * m * UP));
+	}
+	lights.push(at(phU, phV - pad.side * (ph0.wid / 2 + 0.02), phY + ph0.h * 0.8 * UP), at(phU - ph0.len / 2 - 0.05, phV + pad.side * 0.1, phY + 0.5 * m * UP));
+
+	// ---- Small parts, for close views on High quality. ----
+	const detail = (D) => {
+		const { box: dbox, tube: dtube, at: dat } = shapes(D, bs);
+		const lane = concrete ? [ 0.12 * tc, 0.88 * tc ] : [ -tc * 0.46, tc * 0.46 ];
+		// Lamp posts with an arm over the road, and rail posts between them.
+		for (const s of lampAt) {
+			const u = axisU(s) - lane[1];
+			dbox(u, s, crest, [ 1, 0 ], 0.006, 0.006, 0.9 * m, C.steel, C.steel, MAT.STEEL);
+			dbox(u + 0.2 * m, s, crest + 0.9 * m * UP, [ 1, 0 ], 0.45 * m, 0.006, 0.004, C.steel, C.steel, MAT.STEEL);
+			dbox(u + 0.42 * m, s, crest + 0.87 * m * UP, [ 1, 0 ], 0.018, 0.009, 0.004, C.white, C.white, MAT.STEEL);
+		}
+		const n = Math.round(hw * 34);
+		for (const off of concrete ? [] : lane) {
+			// Embankment roads have steel guard rails instead of parapets.
+			for (let k = 0; k < n; k++) {
+				const [ s0, s1 ] = [ lerp(-hw, hw, k / n), lerp(-hw, hw, (k + 1) / n) ];
+				const sm = (s0 + s1) / 2;
+				dbox(axisU(sm) - off, sm, crest + 0.012 * UP, tangent(sm), (s1 - s0) * 1.02, 0.003, 0.007, C.rail, C.rail, MAT.STEEL);
+				if (k % 2 === 0) dbox(axisU(s0) - off, s0, crest, tangent(s0), 0.004, 0.004, 0.019, C.steel, C.steel, MAT.STEEL);
+			}
+		}
+		// Centre line, and a few vehicles.
+		const nd = Math.round(hw * 14);
+		for (let k = 0; k < nd; k++) {
+			const s = lerp(-hw, hw, (k + 0.5) / nd);
+			dbox(axisU(s) - (lane[0] + lane[1]) / 2, s, crest + 0.0012 * UP, tangent(s), 0.05, 0.003, 0.0004, C.orange, C.orange, MAT.ROAD);
+		}
+		const seed = r.id.charCodeAt(0) * 7 + r.id.charCodeAt(2);
+		for (let k = 0; k < 4; k++) {
+			const s = lerp(-hw * 0.8, hw * 0.8, hash2(seed, k));
+			const off = lerp(lane[0], lane[1], k % 2 ? 0.3 : 0.7);
+			const c = [ C.car1, C.car2, C.car3, C.white ][k];
+			dbox(axisU(s) - off, s, crest + 0.003 * UP, tangent(s), 0.032, 0.014, 0.008, c, c, MAT.STEEL);
+			dbox(axisU(s) - off, s, crest + 0.011 * UP, tangent(s), 0.018, 0.012, 0.006, C.window, c, MAT.STEEL);
+		}
+		// Walkway rail on top of the parapets and gate hoists on the deck.
+		if (concrete) {
+			const k2 = Math.round(hw * 22);
+			for (let k = 0; k < k2; k++) {
+				const s = lerp(-hw, hw, k / k2);
+				dbox(axisU(s) - tc + pw / 2, s, crest + ph * UP, tangent(s), 0.004, 0.004, 0.012, C.steel, C.steel, MAT.STEEL);
+				const sm = lerp(-hw, hw, (k + 0.5) / k2);
+				dbox(axisU(sm) - tc + pw / 2, sm, crest + (ph + 0.011) * UP, tangent(sm), 2 * hw / k2 * 1.03, 0.003, 0.002, C.steel, C.steel, MAT.STEEL);
+			}
+		}
+		if (overflow) {
+			for (let k = 0; k < spec.gates; k++) {
+				const s = lerp(-sw, sw, (k + 0.5) / spec.gates);
+				dbox(axisU(s) - tc * 0.16, s, crest, tangent(s), 0.5 * m, 0.3 * m, 0.32 * m, C.steel, C.house, MAT.STEEL, MAT.STEEL);
+			}
+			// Travelling crane over the bays.
+			const s = -sw * 0.4;
+			for (const o of [ 0.14 * tc, 0.86 * tc ]) for (const e of [ -0.4, 0.4 ]) dbox(axisU(s) - o, s + e * m, crest, [ 1, 0 ], 0.1 * m, 0.1 * m, 0.95 * m, C.orange, C.orange, MAT.STEEL);
+			dbox(axisU(s) - tc / 2, s, crest + 0.95 * m * UP, [ 1, 0 ], tc * 0.95, 1.05 * m, 0.16 * m, C.orange, C.steel, MAT.STEEL);
+			dbox(axisU(s) - tc / 2, s, crest + 1.11 * m * UP, [ 1, 0 ], tc * 0.4, 0.5 * m, 0.22 * m, C.house, C.roof, MAT.STEEL);
+		}
+		// Log boom: a slack string of floats across the lake side of the spillway or intake.
+		{
+			const mid = S ? S.side * (hw - 0.1) : 0;
+			const half = S ? 0.75 : Math.min(hw * 0.75, sw + 0.7);
+			const nb = Math.round(half * 34);
+			for (let k = 0; k <= nb; k++) {
+				const t = k / nb * 2 - 1;
+				const v = mid + t * half;
+				const u = u0 + bulge * hw + (S ? 1.45 : 0.55) + 0.5 * (1 - t * t);
+				if (h(u, v) > bs.P - 0.1) continue;
+				dbox(u, v, -0.004 * UP, [ 2 * t * 0.5 / half, 1 ].map((x, _, a) => x / Math.hypot(...a)), 0.034, 0.011, 0.012, k % 6 ? C.orange : C.white, k % 6 ? C.orange : C.white, MAT.FLOAT);
+			}
+		}
+		// Yard behind the powerhouse: transformers in a row, take-off frames and a fence.
+		{
+			const yv = phV + pad.side * (ph0.wid / 2 + 0.13);
+			for (let k = 0; k < units; k++) {
+				const u = phU - ph0.len / 2 + (k + 0.5) * ph0.len / units * 0.9 + 0.02;
+				dbox(u, yv, phY, [ 1, 0 ], 0.055, 0.04, 0.04, C.steel, C.steel, MAT.STEEL);
+				dbox(u, yv + 0.027 * pad.side, phY, [ 1, 0 ], 0.05, 0.01, 0.032, C.pipe, C.pipe, MAT.STEEL);
+				for (const e of [ -1, 0, 1 ]) dbox(u + e * 0.015, yv, phY + 0.04 * UP, [ 1, 0 ], 0.004, 0.004, 0.02, C.white, C.white, MAT.STEEL);
+			}
+			const su = u0 - pad.d1 + 0.02;
+			for (let k = 0; k < 3; k++) {
+				const u = su - 0.16 * k + 0.1;
+				const v0 = pad.v(pad.d1) - 0.13;
+				for (const e of [ 0, 0.26 ]) {
+					for (const f of [ -0.012, 0.012 ]) dtube([ [ u + f * 2, v0 + e, Math.max(h(u, v0 + e), phY - 0.4) - 0.05 ], [ u, v0 + e, phY + 0.17 * UP ] ], 0.0035, C.rail, MAT.STEEL, 4);
+				}
+				dbox(u, v0 + 0.13, phY + 0.165 * UP, [ 0, 1 ], 0.28, 0.008, 0.008, C.rail, C.rail, MAT.STEEL);
+				for (const e of [ 0.05, 0.13, 0.21 ]) dbox(u, v0 + e, phY + 0.145 * UP, [ 1, 0 ], 0.004, 0.004, 0.02, C.white, C.white, MAT.STEEL);
+			}
+			// Roof vents and a hatch crane.
+			for (let k = 0; k < units; k++) dbox(phU + (k - (units - 1) / 2) * ph0.len / units, phV, phTop + 0.002, [ 1, 0 ], 0.035, 0.05, 0.014, C.pale, C.roof, 0, MAT.STEEL);
+		}
+		// Access road along the river bank to the powerhouse, with a guard rail on the river side.
+		{
+			const road = [];
+			for (let d = pad.d1 - 0.05; d < bs.canyon * 0.6; d += 0.09) {
+				const v = bs.midAt(d) + pad.side * (bs.floorHalf + 0.3 + 0.12 * Math.sin(d * 1.7));
+				road.push([ u0 - d, v ]);
+			}
+			const w = 0.042;
+			const y = road.map(([ u, v ]) => Math.max(h(u, v), h(u, v + w), h(u, v - w)) + 0.02);
+			for (let k = 0; k < 3; k++) y.forEach((v, i) => (y[i] = i && i < y.length - 1 ? Math.max(v, (y[i - 1] + y[i + 1]) / 2) : v));
+			for (let i = 1; i < road.length; i++) {
+				const [ a, b ] = [ road[i - 1], road[i] ];
+				const I = (k, x) => [ k * 0.09, x, 0.06, 0 ];
+				D.quad(dat(a[0], a[1] - w, y[i - 1]), dat(a[0], a[1] + w, y[i - 1]), dat(b[0], b[1] + w, y[i]), dat(b[0], b[1] - w, y[i]), C.gravel, MAT.ROAD, I(i - 1, 0), I(i - 1, w), I(i, w), I(i, 0));
+				for (const e of [ -w, w ]) D.quad(dat(a[0], a[1] + e, y[i - 1]), dat(b[0], b[1] + e, y[i]), dat(b[0], b[1] + e * 1.7, y[i] - 0.25), dat(a[0], a[1] + e * 1.7, y[i - 1] - 0.25), C.gravel, MAT.ROAD, I(i - 1, 0), I(i, 0), I(i, w), I(i - 1, w));
+			}
+		}
+	};
+
+	return {
+		detail,
+		info: {
+			type, crest, toePoint, center: bs.toWorld(muAxis, 0), height: crest - base, scale, concrete,
+			// The powerhouse at the toe (wildlife keeps clear of it).
+			powerhouse: [ ...at(phU, phV, phY), ph0.wid + 0.3, ph0.h * UP, ph0.len + 0.3 ],
+			toeU: muAxis - toe - TOE_OUT, faceBase, spillTop, spillBottom, halfWidth: hw, groundAt, chute, chuteWidth, chuteClear, lights,
+		},
+	};
 }
 
 const FOAM_VERT = `
 	attribute float aIntensity;
-	attribute float aKind;
+	attribute vec3 aFlow;
 	varying vec2 vUv;
 	varying float vI;
-	varying float vKind;
+	varying vec3 vFlow;
 	void main() {
 		vUv = uv;
 		vI = aIntensity;
-		vKind = aKind;
-		gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0);
+		vFlow = aFlow;
+		gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 	}`;
 
+// uv.x across (0..1), uv.y the distance fallen; aFlow: kind (0 sheet, 1 glory, 2 jet), bays, total fall.
 const FOAM_FRAG = `
 	uniform float uTime;
 	uniform vec3 uColor;
 	uniform float uNight;
 	varying vec2 vUv;
 	varying float vI;
-	varying float vKind;
+	varying vec3 vFlow;
 	float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 	float noise(vec2 p) {
 		vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -507,58 +788,102 @@ const FOAM_FRAG = `
 	}
 	void main() {
 		if (vI < 0.01) discard;
-		// Spill sheets stream fast in fine vertical threads; the tailrace churns.
-		float speed = vKind > 0.5 ? 7.0 : 3.2;
-		vec2 p = vKind > 0.5 ? vec2(vUv.x * 14.0, vUv.y * 6.0 + uTime * speed) : vec2(vUv.x * 5.0, vUv.y * 10.0 + uTime * speed);
-		float n = noise(p) * 0.6 + noise(p * 2.3 + 7.0) * 0.4;
-		float edge = smoothstep(0.0, 0.2, vUv.x) * smoothstep(1.0, 0.8, vUv.x) * smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.85, vUv.y);
-		float body = vKind > 0.5 ? 0.55 : 0.3;
-		float a = edge * vI * (body + (1.0 - body) * smoothstep(0.3, 0.7, n));
-		vec3 col = mix(vec3(0.62, 0.8, 0.9), uColor, smoothstep(0.35, 0.8, n));
-		col += uNight * vec3(0.06, 0.09, 0.12);
-		gl_FragColor = vec4(col, min(1.0, a * 1.15));
+		float fall = vUv.y / max(vFlow.z, 0.01);
+		float t = uTime;
+		float n = noise(vec2(vUv.x * 46.0, vUv.y * 9.0 - t * 2.2)) * 0.5 + noise(vec2(vUv.x * 120.0, vUv.y * 17.0 - t * 3.1)) * 0.3 + noise(vec2(vUv.x * 17.0, vUv.y * 24.0 - t * 2.6)) * 0.2;
+		float a = 1.0;
+		float white = smoothstep(0.22, 0.62, n + 0.55 * fall);
+		if (vFlow.x < 0.5) {
+			// One tongue of water per bay, glassy at the lip, joining and whitening as it falls.
+			float bay = abs(fract(vUv.x * vFlow.y) - 0.5) * 2.0;
+			a = 1.0 - smoothstep(0.72, 0.94, bay) * (1.0 - smoothstep(0.1, 0.45, fall));
+			a *= smoothstep(0.0, 0.015, vUv.x) * smoothstep(1.0, 0.985, vUv.x);
+			a *= mix(0.7, 0.96, white) * mix(1.0, 0.55 + 0.45 * n, fall);
+			white *= 0.45 + 0.55 * smoothstep(0.02, 0.3, fall);
+		} else if (vFlow.x < 1.5) {
+			// Water drawn over the lip of the morning glory: smooth, then torn white, dark in the throat.
+			white = smoothstep(0.15, 0.75, fall) * (0.6 + 0.6 * n);
+			a = smoothstep(0.0, 0.12, fall) * (1.0 - 0.6 * smoothstep(0.86, 1.0, fall));
+		} else {
+			a = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x) * (0.75 + 0.25 * n);
+			white = 0.7 + 0.3 * n;
+		}
+		vec3 col = mix(vec3(0.30, 0.45, 0.47), uColor * (0.78 + 0.22 * n), white);
+		col *= mix(1.0, 0.3, uNight);
+		gl_FragColor = vec4(col, min(1.0, a * smoothstep(0.0, 0.35, vI)));
 		#include <tonemapping_fragment>
 		#include <encodings_fragment>
 	}`;
 
-function createFoam(THREE, spots) {
-	const geom = new THREE.PlaneGeometry(1, 1);
-	geom.rotateX(-Math.PI / 2);
-	// uv.y runs along the flow (local -z -> +z after rotation is v from 1 to 0); keep as is.
-	geom.setAttribute("aIntensity", new THREE.InstancedBufferAttribute(new Float32Array(spots.length), 1));
-	geom.setAttribute("aKind", new THREE.InstancedBufferAttribute(new Float32Array(spots.map((s) => (s.kind === "spill" ? 1 : 0))), 1));
-	const uniforms = { uTime: { value: 0 }, uColor: { value: new THREE.Color(0xf4fbff) }, uNight: { value: 0 } };
-	const mat = new THREE.ShaderMaterial({ vertexShader: FOAM_VERT, fragmentShader: FOAM_FRAG, uniforms, transparent: true, depthWrite: false });
-	const mesh = new THREE.InstancedMesh(geom, mat, spots.length);
+function createFoam(THREE, spots, night) {
+	const pos = [];
+	const uv = [];
+	const flow = [];
+	const owner = [];
+	const push = (i, f, ...pts) => {
+		for (const [ p, u ] of pts) {
+			pos.push(...p);
+			uv.push(...u);
+			flow.push(...f);
+			owner.push(i);
+		}
+	};
+	const quad = (i, f, a, b, c, d) => push(i, f, a, b, c, a, c, d);
+	const lift = (p, k) => [ p[0], p[1] + k, p[2] ];
+	spots.forEach((s, i) => {
+		if (s.shape === "sheet") {
+			const f = [ 0, s.gates, Math.max(...s.cols.map((c) => c.rows[c.rows.length - 1].i[1])) ];
+			for (let k = 1; k < s.cols.length; k++) {
+				const [ a, b ] = [ s.cols[k - 1], s.cols[k] ];
+				for (let j = 1; j < a.rows.length; j++) {
+					const V = (c, r) => [ lift(c.rows[r].p, 0.05), [ (c.s + 1) / 2, c.rows[r].i[1] ] ];
+					quad(i, f, V(a, j - 1), V(b, j - 1), V(b, j), V(a, j));
+				}
+			}
+		} else if (s.shape === "glory") {
+			const n = 28;
+			const rings = [ [ 1.5, 0.02 ], [ 1.1, 0.03 ], [ 0.85, 0 ], [ 0.66, -0.12 ], [ 0.52, -0.5 ] ];
+			const V = (k, j) => {
+				const a = j / n * Math.PI * 2;
+				return [ [ s.at[0] + Math.cos(a) * s.r * rings[k][0], s.at[1] + rings[k][1], s.at[2] + Math.sin(a) * s.r * rings[k][0] ], [ j / n, k / 4 ] ];
+			};
+			for (let k = 1; k < rings.length; k++) for (let j = 0; j < n; j++) quad(i, [ 1, 1, 1 ], V(k - 1, j), V(k - 1, j + 1), V(k, j + 1), V(k, j));
+		} else {
+			// A jet: a short arc from the portal to the pool.
+			const dx = s.b[0] - s.a[0];
+			const dz = s.b[2] - s.a[2];
+			const l = Math.hypot(dx, dz) || 1;
+			const [ sx, sz ] = [ -dz / l * s.width / 2, dx / l * s.width / 2 ];
+			const V = (t, k) => [ [ s.a[0] + dx * t + sx * k * (1 + t), s.a[1] + (s.b[1] - s.a[1]) * t * t, s.a[2] + dz * t + sz * k * (1 + t) ], [ (k + 1) / 2, t * 0.4 ] ];
+			for (let j = 0; j < 6; j++) quad(i, [ 2, 1, 0.4 ], V(j / 6, -1), V(j / 6, 1), V((j + 1) / 6, 1), V((j + 1) / 6, -1));
+		}
+	});
+	const geom = new THREE.BufferGeometry();
+	geom.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+	geom.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+	geom.setAttribute("aFlow", new THREE.Float32BufferAttribute(flow, 3));
+	const strength = new THREE.BufferAttribute(new Float32Array(owner.length), 1);
+	geom.setAttribute("aIntensity", strength);
+	const uniforms = { uTime: { value: 0 }, uColor: { value: new THREE.Color(0xf4fbff) }, uNight: night };
+	const mat = new THREE.ShaderMaterial({ vertexShader: FOAM_VERT, fragmentShader: FOAM_FRAG, uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+	const mesh = new THREE.Mesh(geom, mat);
 	mesh.frustumCulled = false;
 	mesh.renderOrder = 3;
-	const m = new THREE.Matrix4();
-	spots.forEach((s, i) => {
-		const a = new THREE.Vector3(...s.a);
-		const b = new THREE.Vector3(...s.b);
-		const along = b.clone().sub(a);
-		const len = Math.max(0.3, along.length());
-		along.normalize();
-		const side = new THREE.Vector3(along.z, 0, -along.x).normalize();
-		const up = new THREE.Vector3().crossVectors(along, side).normalize();
-		if (up.y < 0) {
-			up.negate();
-			side.negate();
-		}
-		// Local plane: x across (side), z along the flow, y up.
-		m.makeBasis(side.multiplyScalar(s.width), up, along.multiplyScalar(len));
-		m.setPosition(a.clone().add(b).multiplyScalar(0.5).add(new THREE.Vector3(0, 0.08, 0)));
-		mesh.setMatrixAt(i, m);
-	});
-	mesh.instanceMatrix.needsUpdate = true;
+	const shown = new Float32Array(spots.length);
 	return {
 		mesh,
 		uniforms,
 		spots,
 		apply(intensities) {
-			const arr = geom.attributes.aIntensity.array;
-			for (let i = 0; i < spots.length; i++) arr[i] = intensities[i];
-			geom.attributes.aIntensity.needsUpdate = true;
+			let changed = false;
+			for (let i = 0; i < spots.length; i++) {
+				if (Math.abs(shown[i] - intensities[i]) < 1e-3) continue;
+				shown[i] = intensities[i];
+				changed = true;
+			}
+			if (!changed) return;
+			owner.forEach((o, k) => (strength.array[k] = shown[o]));
+			strength.needsUpdate = true;
 		},
 	};
 }

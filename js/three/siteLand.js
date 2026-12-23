@@ -132,6 +132,7 @@ export async function createLand(land, b, quality) {
 
 	// The river below the dam, as the survey shows it: [x, z, height of its water].
 	const course = land.course.map(([ e, n, m ]) => [ ...toXZ(e, n), m * UP ]);
+	course.unshift([ ...toWorld(-0.6 * run, 0), course[0][2] ]); // it starts at the dam's own foot
 	const local = course.map(([ x, z ]) => toLocal(x, z));
 	const midAt = (d) => {
 		if (d <= -local[0][0]) return local[0][1] * smooth(0, 1, d / Math.max(0.1, -local[0][0]));
@@ -145,7 +146,8 @@ export async function createLand(land, b, quality) {
 	const floorAt = () => riverY;
 	const bank = b.spec.bank ?? -1;
 	const pad = { d0: run + 0.06, d1: run + 1.15, w: 0.46, side: bank, y: riverY + 0.2 };
-	pad.v = (d) => midAt(d) + bank * (floorHalf + 0.02 + pad.w / 2);
+	// (clear of the river where it bends toward the powerhouse's bank)
+	pad.v = (d) => bank * (Math.max(bank * midAt(d), bank * midAt(d + 0.3), bank * midAt(d + 0.6)) + floorHalf + 0.14 + pad.w / 2);
 
 	// Distance to the river's middle, and its water's height there.
 	const CELL = 2;
@@ -196,10 +198,10 @@ export async function createLand(land, b, quality) {
 		}
 		if (u < damU(v) - 0.02) {
 			const [ rd, ry ] = river(x, z);
-			if (rd < 2) h = Math.min(h, ry + Math.max(0, rd - 0.62) * 2.6);
+			if (rd < 2) h = Math.min(h, ry + Math.max(0, rd - 0.84) * 2.6);
 			if (d > pad.d0 - 0.4 && d < pad.d1 + 0.4) {
 				const e = Math.hypot(Math.max(0, pad.d0 - d, d - pad.d1), Math.max(0, Math.abs(v - pad.v(d)) - pad.w / 2));
-				if (rd > 0.44) h = Math.min(Math.max(h, pad.y - e * 3), pad.y + e * 3.4);
+				if (rd > 0.8) h = Math.min(Math.max(h, pad.y - e * 3), pad.y + e * 3.4);
 			}
 		}
 		return h;
@@ -228,7 +230,7 @@ export async function createLand(land, b, quality) {
 			for (let c = 0; c < g.cols; c++) {
 				const [ x, z ] = toXZ(g.west + c * g.step, g.north - r * g.step);
 				const [ rd, ry ] = river(x, z);
-				if (rd < 2 && toLocal(x, z)[0] < -run - 1) g.h[r * g.cols + c] = Math.min(g.h[r * g.cols + c], ry + Math.max(0, rd - 0.62 - g.step * UNIT * 0.5) * 2.6);
+				if (rd < 2 && toLocal(x, z)[0] < -run - 1) g.h[r * g.cols + c] = Math.min(g.h[r * g.cols + c], ry + Math.max(0, rd - 0.84 - g.step * UNIT * 0.5) * 2.6);
 			}
 		});
 	}

@@ -695,7 +695,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		let seq = given ? given.out.map(([ x, z ]) => [ x, ground(x, z), z ]) : router.drape(search());
 		// The river itself leaves from the foot of the face as it shows, running straight (never
 		// below where it starts) to where the search began.
-		if (Math.hypot(toe[0] - foot[0], toe[1] - foot[1]) > 0.005 && seq.length) {
+		if (!given && Math.hypot(toe[0] - foot[0], toe[1] - foot[1]) > 0.005 && seq.length) {
 			const steps = Math.ceil(Math.hypot(toe[0] - foot[0], toe[1] - foot[1]) / 0.3);
 			for (let k = steps - 1; k >= 0; k--) {
 				const x = foot[0] + (toe[0] - foot[0]) * k / steps;
@@ -732,7 +732,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		}
 		// The traced course follows the elevation grid cell by cell: smooth it at that scale (and blend
 		// the lead-in from the dam into it), keeping both ends and never letting it climb.
-		seq = smoothCourse(seq, ground, { radius: SMOOTH, climb: CLIMB * 0.97 });
+		seq = smoothCourse(seq, ground, { radius: SMOOTH, climb: given ? null : CLIMB * 0.97 });
 		outSeq[di] = seq;
 		for (const p of seq) {
 			const key = cell(p[0], p[2]);
@@ -901,7 +901,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 				// other rivers may already end on the line further up).
 				const m = seq.length - n - 1;
 				const a0 = seq.map((_, i) => smooth(m - 20, m - 4, i));
-				const s2 = [ ...smoothCourse(seq, ground, { radius: SMOOTH, climb: CLIMB * 0.97, alpha0: a0 }) ]; // (a copy: a very short river comes back as the same array)
+				const s2 = [ ...smoothCourse(seq, ground, { radius: SMOOTH, climb: given ? null : CLIMB * 0.97, alpha0: a0 }) ]; // (a copy: a very short river comes back as the same array)
 				seq.length = 0;
 				seq.push(...s2);
 			}

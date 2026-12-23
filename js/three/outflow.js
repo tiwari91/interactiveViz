@@ -467,6 +467,15 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 		const [ lon, lat ] = world.unproject(x, z);
 		return lon < -121.86 && world.metresAt(lon, lat) <= 0;
 	};
+	const slopeAt = (x, z) => Math.hypot(ground2(x + 1, z) - ground2(x - 1, z), ground2(x, z + 1) - ground2(x, z - 1)) / 2;
+	// Lowest ground a little way round a point, relative to it: >= 0 means water there sits in a
+	// hollow with nowhere lower to go.
+	const dropAt = (x, z) => {
+		let drop = Infinity;
+		for (let k = 0; k < 16; k++) drop = Math.min(drop, ground2(x + Math.cos(k * Math.PI / 8) * 1.5, z + Math.sin(k * Math.PI / 8) * 1.5) - ground2(x, z));
+		return drop;
+	};
+	const dangles = (x, z) => dropAt(x, z) < -0.2 && slopeAt(x, z) >= 0.1;
 	// Carry a ground path on from where steepest descent gave up: down the valley floor
 	// (lowest ground in a cone around the way to the nearest main stem), never climbing.
 	function onward(pts, own) {
@@ -552,6 +561,35 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 			if (lakeAt(px, pz, own) || atSea(px, pz)) break;
 		}
 		return out;
+	}
+	// Where a mapped main river starts at a dam (the American at Folsom, the Stanislaus at New
+	// Melones, the Yuba a little below New Bullards Bar), the dam's outflow is that river: it eases
+	// onto the mapped course and ends on it, instead of running down the valley beside it as a second one.
+	function ontoOwnStem(toe, own) {
+		const line = stems.find((l) => STEM_DAM[l.name] === own.r.id);
+		if (!line) return null;
+		let at = 0;
+		let bd = Infinity;
+		line.forEach((p, i) => {
+			const d = Math.hypot(p[0] - toe[0], p[1] - toe[1]);
+			if (d < bd) [ bd, at ] = [ d, i ];
+		});
+		if (bd > 3) return null;
+		const [ ox, oz ] = [ toe[0] - line[at][0], toe[1] - line[at][1] ];
+		const pts = [ toe ];
+		let run = 0;
+		for (let i = at + 1; i < line.length && run < 11; i++) {
+			const seg = Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+			for (let k = 1, m = Math.max(1, Math.round(seg / router.STEP)); k <= m; k++) {
+				const t = k / m;
+				const ease = 1 - smooth(0, 9, run + seg * t);
+				const p = [ line[i - 1][0] + (line[i][0] - line[i - 1][0]) * t + ox * ease, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * t + oz * ease ];
+				// Stays on the downstream side of its dam.
+				if (own.toLocal(...p)[0] < own.dam.u - 0.6) pts.push(p);
+			}
+			run += seg;
+		}
+		return pts.length > 12 ? pts : null;
 	}
 	function upValley(own, maxLen) {
 		let u = 0;
@@ -723,7 +761,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 		const fromU = info.routeU ?? info.toeU;
 		const toe = fromU <= b.dam.u - 0.6 ? from : b.toWorld(b.dam.u - 0.6, b.toLocal(...from)[1]);
 		const raw0 = router.downhill(toe, [ -b.eu[0], -b.eu[1] ], 24 + b.Lu * 2.4, { avoid: b });
-		const pts = onward(raw0, b);
+		const pts = ontoOwnStem(toe, b) ?? onward(raw0, b);
 		let seq = router.drape(pts);
 		// The river itself leaves from the foot of the face as it shows, running straight (never
 		// below where it starts) to where the search began.
@@ -776,7 +814,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 	// Inflow of each lake: traced from its upstream shore up the valley floor (lowest ground that
 	// never drops going upstream, so the river never climbs going down), then carried from the shore
 	// across the lake bed toward the dam, so it meets the water at any level.
-	const inSeqs = list.map((b) => router.drape(intoBed(upValley(b, b.Lu * 1.6 + 12), b)));
+	const inSeqs = list.map((b) => smoothCourse(router.drape(intoBed(upValley(b, b.Lu * 1.6 + 12), b)), ground, { radius: SMOOTH, climb: CLIMB * 0.97 }));
 	// Near a point of another line? (its bounding box first, so far-off lines cost nothing)
 	const boxOf = (sq) => sq.reduce((o, p) => [ Math.min(o[0], p[0]), Math.min(o[1], p[2]), Math.max(o[2], p[0]), Math.max(o[3], p[2]) ], [ Infinity, Infinity, -Infinity, -Infinity ]);
 	const MEET = 0.45;
@@ -898,15 +936,22 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 				};
 				if (cut > 0 && list.every((o, oi) => joins[oi] !== b.r.id || (outSeq[oi] && joinAt(outSeq[oi]) < cut - 3))) seq.length = cut + 1;
 			}
+			// One that would still fade out on a slope with lower ground beside it stops a little sooner,
+			// at the last place the ground levels out or holds the water.
+			if (!joins[di] && !list.some((o, oi) => joins[oi] === b.r.id)) {
+				const [ x, , z ] = seq[seq.length - 1];
+				if (!nearStem(x, z, 1.6) && !lakeAt(x, z, b, 1.4) && !atSea(x, z)) {
+					let k = seq.length - 1;
+					while (k > seq.length * 0.7 && dangles(seq[k][0], seq[k][2])) k--;
+					if (k > seq.length * 0.7) seq.length = k + 1;
+				}
+			}
 			// How the river ends: at another dam's river, a main stem, a lake, or fading out on
 			// flat valley ground. Only the last fades; the others run on into what they meet.
 			const [ ex, , ez ] = seq[seq.length - 1];
 			const ending = joins[di] ? "river" : nearStem(ex, ez, 1.6) ? "stem" : lakeAt(ex, ez, b, 1.4) ? "lake" : atSea(ex, ez) ? "sea" : "fade";
-			const slope = Math.hypot(ground2(ex + 1, ez) - ground2(ex - 1, ez), ground2(ex, ez + 1) - ground2(ex, ez - 1)) / 2;
-			// Lowest ground a little way round the end, relative to the end: >= 0 means the water
-			// sits in a hollow with nowhere lower to go.
-			let drop = Infinity;
-			for (let k = 0; k < 16; k++) drop = Math.min(drop, ground2(ex + Math.cos(k * Math.PI / 8) * 1.5, ez + Math.sin(k * Math.PI / 8) * 1.5) - ground2(ex, ez));
+			const slope = slopeAt(ex, ez);
+			const drop = dropAt(ex, ez);
 			endings.push({ id: b.r.id, ending, x: +ex.toFixed(2), z: +ez.toFixed(2), slope: +slope.toFixed(3), drop: +drop.toFixed(3), length: 0 });
 			const st = stripGeometry(seq, out, { dam: di, kind: KIND.OUTFLOW, joins: ending !== "fade", weight: weightOf(b) });
 			endings[endings.length - 1].length = +st.length.toFixed(1);
@@ -1483,7 +1528,14 @@ export function createOutflow(THREE, basins, dams, world, shared, quality) {
 				i = j;
 				from = best + 1;
 			}
-			const last = endings.find((e) => e.id === list[seen.size ? [ ...seen ].pop() : di].r.id);
+			const lastId = list[seen.size ? [ ...seen ].pop() : di].r.id;
+			const last = endings.find((e) => e.id === lastId);
+			// Where the last dam's outflow ends on the main river that starts below it, follow that river on.
+			const own = last?.ending === "stem" ? strips.find((st) => st.kind === KIND.MAIN && STEM_DAM[st.name] === lastId) : null;
+			if (own) {
+				const k = own.centre.findIndex((p) => Math.hypot(p[0] - last.x, p[2] - last.z) < 1.7);
+				if (k >= 0) for (const p of own.centre.slice(k + 1)) pts.push([ p[0], p[2] ]);
+			}
 			return { pts, via, ending: last ? last.ending : null };
 		},
 		// For tests: terrain samples taken so far while placing strips (a month change takes none).

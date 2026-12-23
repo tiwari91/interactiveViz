@@ -12,6 +12,9 @@ const CANYON_END = {
 	SHA: [ 12, 2 ], CLE: [ 8, 3 ], DNP: [ 12, 1 ], NML: [ 12, -1.5 ], ALM: [ 12, 1 ], MIL: [ 12, -2 ], UNV: [ 12, 0 ], CHV: [ 12, -1 ],
 	INV: [ 10.5, 3 ], TRM: [ 9, 0 ], ISB: [ 12, -3 ], BLB: [ 12, -4 ], SLS: [ 12, 2 ], COY: [ 12, 3 ],
 };
+// The lowest a canyon's floor may lie, where it opens onto another lake: Courtright's river runs into
+// Wishon, so its dam stands above that lake's full level (and its own lake higher still).
+const CANYON_FLOOR = { CTG: 14.95 };
 const DAM_U = 0.82; // dam sits this many half-lengths downstream of the lake centre
 // The vertical scale of the close view (view3d.js) the dams are proportioned for: at that scale a
 // dam's drawn length over its height matches the real one's.
@@ -97,7 +100,16 @@ export function createBasins(data, world) {
 				leadDelta = delta;
 			}
 		}
-		return { ...lead, h: orig + cut + raise, w };
+		let h = orig + cut + raise;
+		// Where two reservoirs lie close together, one's cut never lets the other's water out: the
+		// ground round a lake and beside its dam stays at least as high as its own full level.
+		if (parts.length > 1) {
+			for (const p of parts) {
+				const own = Math.min(orig + p.delta, p.b.P + 0.12);
+				if (own > h) h += (own - h) * p.b.holds(p.u, p.v);
+			}
+		}
+		return { ...lead, h, w };
 	}
 
 	return { basins, byId, surfaceAt };
@@ -253,7 +265,7 @@ function makeBasin(r, maxCap, world) {
 		}
 	}
 	if (CANYON_END[r.id]) [ CANYON_L, vEnd ] = CANYON_END[r.id];
-	const floorEnd = Math.max(0.3, ground(u0 - CANYON_L, vEnd) - 0.12);
+	const floorEnd = Math.max(CANYON_FLOOR[r.id] ?? 0.3, ground(u0 - CANYON_L, vEnd) - 0.12);
 	// (it swings off from the dam's foot, as the river does)
 	const vMid = (d) => {
 		const t = Math.min(1, Math.max(0, (d - run) / (CANYON_L - run)));
@@ -267,7 +279,7 @@ function makeBasin(r, maxCap, world) {
 	for (let u = 1; u <= 1.6; u += 0.1) for (let v = -0.6; v <= 0.6; v += 0.1) head = Math.min(head, ground(u * Lu, v * Lv));
 	const tall = spec.small ? 1 : 1.75 + 0.1 * Lu;
 	// (and never less than a low bank above the ground downstream, where that lies higher)
-	const lift = Math.max(0, Math.min((head - P0) * 0.75 - 0.15, tall - (P0 + 0.35 - floorEnd)), floorEnd + 0.02 * CANYON_L + 0.55 - P0);
+	const lift = Math.max(0, Math.min((head - P0) * 0.75 - 0.15, tall - (P0 + 0.35 - floorEnd)), floorEnd + 0.02 * CANYON_L + (CANYON_FLOOR[r.id] ? tall * 0.9 : 0.55) - P0);
 	const P = P0 + lift;
 	const crest = P + 0.35;
 	const rim = P + 0.4;
@@ -458,6 +470,13 @@ function makeBasin(r, maxCap, world) {
 		return (1 - smooth((Math.abs(v - vMid(d)) - damHalf) / 1.5)) * (1 - smooth((d - CANYON_L + 2) / 3));
 	}
 
+	// How far (0..1) a point belongs to the ground that holds this lake in: its shore and the hillside beside the dam.
+	function holds(u, v) {
+		const side = Math.abs(v) - damHalf;
+		if (u >= uDam(v)) return 1 - smooth((sOf(u, v) - 1.12) / 0.3);
+		return smooth((side + 0.1) / 0.2) * (1 - smooth((side - 1.5) / 1.5)) * (1 - smooth((uDam(v) - u - 0.8) / 1.6));
+	}
+
 	function weightAt(u, v) {
 		const fu = Math.min((u - extent.u[0]) / (extent.u[1] - extent.u[0]), (extent.u[1] - u) / (extent.u[1] - extent.u[0]));
 		const fv = Math.min((v - extent.v[0]) / (extent.v[1] - extent.v[0]), (extent.v[1] - v) / (extent.v[1] - extent.v[0]));
@@ -491,6 +510,7 @@ function makeBasin(r, maxCap, world) {
 		toWorld,
 		sOf,
 		claim,
+		holds,
 		spec,
 		spill,
 		chuteAt,

@@ -764,6 +764,16 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	// never drops going upstream, so the river never climbs going down), then carried from the shore
 	// across the lake bed toward the dam, so it meets the water at any level.
 	const inSeqs = list.map((b) => smoothCourse(router.drape(intoBed(upValley(b, b.Lu * 1.6 + 12), b)), ground, { radius: SMOOTH, climb: CLIMB * 0.97 }));
+	// A lake fed by the river of the dam just above it (Camanche by Pardee) has that river for its
+	// inflow: a second one would have to come round the end of that dam.
+	inSeqs.forEach((seq, i) => {
+		const above = list.some((o, oi) => {
+			if (oi === i || !outSeq[oi]?.length || !seq.some((p) => o.holds(...o.toLocal(p[0], p[2])) > 0.5 && Math.hypot(p[0] - o.cx, p[2] - o.cz) < o.reach)) return false;
+			const end = outSeq[oi][outSeq[oi].length - 1];
+			return list[i].sOf(...list[i].toLocal(end[0], end[2])) < 1.6;
+		});
+		if (above) seq.length = 0;
+	});
 	// Near a point of another line? (its bounding box first, so far-off lines cost nothing)
 	const boxOf = (sq) => sq.reduce((o, p) => [ Math.min(o[0], p[0]), Math.min(o[1], p[2]), Math.max(o[2], p[0]), Math.max(o[3], p[2]) ], [ Infinity, Infinity, -Infinity, -Infinity ]);
 	const MEET = 0.45;

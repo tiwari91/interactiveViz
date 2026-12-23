@@ -331,8 +331,10 @@ function bedAtlas(THREE, basins, high) {
 				const v = (0.5 - (j + 0.5) / H) * 2.9 * b.Lv;
 				const [ x, z ] = b.toWorld(u, v);
 				const sfc = basins.surfaceAt(x, z);
+				// (Water lies only in the lake's own bowl, not where a neighbour has dug lower beside it.)
+				const own = Math.min(b.heightAt(x, z)?.h ?? b.P + 1, b.P + 1);
 				// (Above the full pool counts as a bank rising from it, so a shore's slope runs on through it.)
-				data[((k * H + j) * W + i) * 4] = THREE.DataUtils.toHalfFloat(Math.max(-0.6, b.P - (sfc ? sfc.h : b.P + 1)));
+				data[((k * H + j) * W + i) * 4] = THREE.DataUtils.toHalfFloat(Math.max(-0.6, b.P - Math.max(own, sfc ? sfc.h : b.P + 1)));
 			}
 		}
 	});

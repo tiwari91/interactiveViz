@@ -1002,6 +1002,71 @@ async function firstVisitChecks(browser, base) {
 	}
 }
 
+// Then / Now by the timeline: the original work's month and the latest in the data, in every view.
+async function thenNowChecks(browser, base) {
+	const { ctx, page, errors } = await openPage(browser, base, { query: "", viewport: { width: 1440, height: 900 } });
+	const read = () => page.evaluate(() => {
+		const d = window.droughtViz.data;
+		const pct = (i) => `${Math.round(d.totals[i].pct * 100)}%`;
+		const [ a, z ] = [ d.months.indexOf("2014-09"), d.months.length - 1 ];
+		return {
+			i: window.droughtViz.store.get().dateIndex, a, z,
+			b: [ ...document.querySelectorAll(".then-now button") ].map((b) => ({ on: b.getAttribute("aria-pressed") === "true", text: b.innerText.replace(/\s+/g, " "), label: b.getAttribute("aria-label") })),
+			want: [ a, z ].map((i) => [ window.d3.timeFormat("%b %Y")(d.dates[i]), pct(i) ]),
+			prov: d.provisional[z],
+			w: document.querySelector(".track").clientWidth,
+		};
+	});
+	const s0 = await read();
+	check("Then / Now: the page opens on Then, both dates and figures from the data", s0.i === s0.a && s0.b.length === 2 && s0.b[0].on && !s0.b[1].on && s0.b.every((b, k) => s0.want[k].every((t) => b.text.includes(t))), s0.b.map((b) => b.text).join(" | "));
+	check("Then / Now: a provisional latest month is marked, in words and to screen readers", !s0.prov || (/provisional/.test(s0.b[1].text) && /provisional/.test(s0.b[1].label)), s0.b[1].label);
+	const now = page.locator(".then-now button").nth(1);
+	const then = page.locator(".then-now button").nth(0);
+	const res = [];
+	for (const mode of [ "3d", "2d", "wood" ]) {
+		await page.locator(`.mode-switch button[data-mode="${mode}"]`).click();
+		await page.waitForFunction((m) => document.body.dataset.mode === m, mode, { timeout: 30000 });
+		await now.focus();
+		await page.keyboard.press("Enter");
+		const n = await read();
+		await page.keyboard.press("Shift+Tab");
+		await page.keyboard.press("Space");
+		const t = await read();
+		res.push({ mode, ok: n.i === n.z && n.b[1].on && !n.b[0].on && t.i === t.a && t.b[0].on && !t.b[1].on && n.w === t.w });
+	}
+	check("Then / Now: works from the keyboard in 3D, 2D and Wood, with the pressed state, and the track keeps its width", res.every((r) => r.ok), JSON.stringify(res));
+	await setState(page, { dateIndex: 40 });
+	const mid = await read();
+	check("Then / Now: neither is pressed at any other month", mid.b.every((b) => !b.on));
+	await page.locator('.mode-switch button[data-mode="3d"]').click();
+	await page.waitForTimeout(500);
+	await now.click();
+	const link = await page.evaluate(() => window.droughtViz_linkFor());
+	check("Then / Now: a copied link carries the month", link.includes(`month=${await page.evaluate(() => window.droughtViz.data.months.at(-1))}`), link.split("?")[1]);
+	await page.locator(".js-compare").click();
+	await page.waitForTimeout(300);
+	const sides = () => page.evaluate(() => [ +document.querySelector(".js-compare-month").value, window.droughtViz.store.get().dateIndex ]);
+	const c1 = await sides();
+	await then.click();
+	const c2 = await sides();
+	check("Then / Now: with Compare open the two halves are always the two months", c1.join() === [ s0.a, s0.z ].join() && c2.join() === [ s0.z, s0.a ].join(), `${c1} then ${c2}`);
+	await page.locator(".js-compare").click();
+	await page.locator(".js-replay").click();
+	await page.waitForTimeout(900);
+	await now.click();
+	await page.waitForTimeout(500);
+	const r = await read();
+	check("Then / Now: it stops a running drought replay and stays on the month", r.i === r.z && (await page.locator(".js-replay").getAttribute("aria-pressed")) === "false");
+	check("Then / Now: zero console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+	await ctx.close();
+	{
+		const { ctx: c, page: p } = await openPage(browser, base, { welcome: true, query: "?mode=2d" });
+		const t = await p.locator(".welcome").innerText();
+		check("Then / Now: the welcome card points to it with the latest month's figure", t.includes("Press Now") && t.includes(s0.want[1][1]), t.match(/Press.*/)?.[0]);
+		await c.close();
+	}
+}
+
 const MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const CHROME_EXEC = process.env.CHROME_BIN || (process.platform === "darwin" && fs.existsSync(MAC_CHROME) ? MAC_CHROME : undefined);
 const CHROME_ARGS = [ ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(/\s+/) : process.platform === "darwin" ? [ "--use-gl=angle", "--use-angle=metal" ] : [ "--use-angle=swiftshader", "--enable-unsafe-swiftshader" ]), "--ignore-gpu-blocklist", "--autoplay-policy=user-gesture-required" ];
@@ -2348,6 +2413,7 @@ async function main() {
 		if (want("ux")) {
 			await homeViewChecks(browser, base);
 			await labelChecks(browser, base);
+			await thenNowChecks(browser, base);
 		}
 		if (want("phone")) {
 		// ---------- iPhone 12 ----------

@@ -17,11 +17,13 @@ export function createWelcome(stage, store, data, { skip = false, onTour = null 
 	el.className = "welcome";
 	el.setAttribute("aria-labelledby", "welcome-title");
 	const avg = t.ofAvg ? `, ${fmtPct(t.ofAvg)} of the usual level for ${d3.timeFormat("%B")(data.dates[i])}` : "";
+	const last = data.dates.length - 1;
+	const now = document.querySelector(".then-now") && i !== last ? ` Press <strong>Now</strong> by the timeline for ${fmtMonthLong(data.dates[last])}: ${fmtPct(data.totals[last].pct)}.` : "";
 	el.innerHTML = `
 		<button type="button" class="welcome-close" aria-label="Close">&times;</button>
 		<h2 id="welcome-title">How full were California’s reservoirs?</h2>
 		<p>Each lake on the map rises and falls with its real storage, month by month from ${fmtMonthLong(data.dates[0])} to ${fmtMonthLong(data.dates[data.dates.length - 1])}.</p>
-		<p>You are looking at <strong>${fmtMonthLong(data.dates[i])}</strong>. The ${data.tracked.length} tracked reservoirs held <strong>${fmtPct(t.pct)}</strong> of their capacity${avg}.</p>
+		<p>You are looking at <strong>${fmtMonthLong(data.dates[i])}</strong>. The ${data.tracked.length} tracked reservoirs held <strong>${fmtPct(t.pct)}</strong> of their capacity${avg}.${now}</p>
 		<div class="welcome-actions">
 			${onTour ? `<button type="button" class="welcome-tour">Take the guided tour</button>` : ""}
 			<button type="button" class="welcome-play">Play the drought replay</button>

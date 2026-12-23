@@ -21,6 +21,9 @@ function monthIndex(months) {
 	return new Map(months.map((m, i) => [ m, i ]));
 }
 
+// The month the page opens on: the storage snapshot of the original 2016 work.
+export const ORIGINAL_MONTH = "2014-09";
+
 // Fill short gaps in place; returns how each filled month was made.
 export function fillGaps(series) {
 	const filled = new Array(series.length).fill(null);

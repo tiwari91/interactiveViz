@@ -1,5 +1,5 @@
 // Entry point: loads data, wires the store to the 2D/3D views, timeline, legend and summary.
-import { loadData, monthsBehind } from "./data.js";
+import { loadData, monthsBehind, ORIGINAL_MONTH } from "./data.js";
 import { createStore } from "./state.js";
 import { createTooltip } from "./tooltip.js";
 import { createZoomMenu } from "./zoomMenu.js";
@@ -169,7 +169,7 @@ async function start() {
 	}
 
 	const params = new URLSearchParams(location.search);
-	const startMonth = params.get("month") ?? "2014-09"; // the 2016 prototype's storage snapshot
+	const startMonth = params.get("month") ?? ORIGINAL_MONTH;
 	const startResRaw = params.get("res");
 	const startRes = startResRaw && data.byId.has(startResRaw.toUpperCase()) ? startResRaw.toUpperCase() : null;
 	setProgress(0.04, "Loading data…");
@@ -240,7 +240,7 @@ async function start() {
 	});
 
 	const events = keyEvents(data);
-	createTimeline($("#timeline"), data, store, events);
+	createTimeline($("#timeline"), data, store, events, { onThenNow: (i, other) => views["3d"].thenNow(i, other) });
 	const charts = createCharts($("#analysis"), data, store, (id) => views["3d"].riverProfile(id));
 	createYearCharts($("#analysis"), data, store);
 	createResearchPanel($("#research"), data, store, (r) => views[store.get().mode].focusReservoir(r));

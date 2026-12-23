@@ -1,4 +1,6 @@
-// Timeline: play/pause, a scrubber over a statewide storage sparkline, date readout.
+// Timeline: play/pause, a scrubber over a statewide storage sparkline, date readout,
+// and the Then / Now switch between the original work's month and the latest one.
+import { ORIGINAL_MONTH } from "./data.js";
 import { fmtMonth, fmtMonthLong, fmtPct } from "./scales.js";
 
 const d3 = window.d3;
@@ -8,10 +10,21 @@ const PAUSE = "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M6 4h4.
 const STEP_MS = (n) => Math.max(320, Math.min(840, 90000 / n));
 const SPEEDS = [ 1, 2, 4 ];
 
-export function createTimeline(el, { dates, totals, droughtPeriods, provisional }, store, events = []) {
+export function createTimeline(el, { months, dates, totals, droughtPeriods, provisional }, store, events = [], { onThenNow = () => {} } = {}) {
 	const baseMs = STEP_MS(dates.length);
 	let speed = 1;
 	const provFrom = provisional.indexOf(true);
+	// Then: the month of the 2016 work. Now: the latest in the data. Month, % and marks come from the data.
+	const pair = [ [ "Then", months.indexOf(ORIGINAL_MONTH) ], [ "Now", dates.length - 1 ] ];
+	const hasPair = pair[0][1] >= 0 && pair[0][1] !== pair[1][1];
+	const pairButton = ([ word, i ]) => {
+		const t = totals[i];
+		const marks = [ provisional[i] ? "provisional" : "", t.filled.length ? `${t.filled.length} filled in` : "" ].filter(Boolean);
+		const names = t.filled.map((r) => r.name.replace(/ \(.*\)$/, "")).join(", ");
+		return `<button type="button" data-index="${i}" aria-pressed="false" class="${marks.length ? "is-provisional" : ""}" aria-label="${word}: ${fmtMonthLong(dates[i])}, ${fmtPct(t.pct)} full${marks.length ? `, ${marks.join(", ")}` : ""}" title="${fmtMonthLong(dates[i])}, ${fmtPct(t.pct)} full${provisional[i] ? ", provisional data" : ""}${names ? `. Not reported yet, filled in: ${names}` : ""}">
+			<span class="tn-word">${word}${marks.length ? ` <em>${marks[0]}</em>` : ""}</span>
+			<span class="tn-month">${fmtMonth(dates[i])}<b class="num">${fmtPct(t.pct)}</b></span></button>`;
+	};
 	el.innerHTML = `
 		<div class="tl-buttons">
 			<button type="button" class="step-btn" data-step="-1" aria-label="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.5v14H6zM20 5v14L9 12z"/></svg></button>
@@ -24,7 +37,10 @@ export function createTimeline(el, { dates, totals, droughtPeriods, provisional 
 			<svg aria-hidden="true"></svg>
 			<input type="range" min="0" max="${dates.length - 1}" step="1" aria-label="Month">
 		</div>
-		<div class="date-readout" aria-hidden="true"><span class="month"></span><span class="meta"></span></div>
+		<div class="tl-date">
+			${hasPair ? `<div class="then-now" role="group" aria-label="Then and now">${pair.map(pairButton).join("")}</div>` : ""}
+			<div class="date-readout" aria-hidden="true"><span class="month"></span><span class="meta"></span></div>
+		</div>
 		<button type="button" class="speed-btn" aria-label="Playback speed 1x">1×</button>`;
 	const btn = el.querySelector(".play-btn");
 	const input = el.querySelector("input");
@@ -33,6 +49,12 @@ export function createTimeline(el, { dates, totals, droughtPeriods, provisional 
 	const monthEl = el.querySelector(".month");
 	const flags = [ ...el.querySelectorAll(".event-flag") ];
 	flags.forEach((b) => b.addEventListener("click", () => store.set({ dateIndex: +b.dataset.index, playing: false })));
+	const pairBtns = [ ...el.querySelectorAll(".then-now button") ];
+	pairBtns.forEach((b, k) => b.addEventListener("click", () => {
+		const i = +b.dataset.index;
+		onThenNow(i, +pairBtns[1 - k].dataset.index);
+		store.set({ dateIndex: i, playing: false });
+	}));
 	const metaEl = el.querySelector(".meta");
 	let timer = null;
 	let head = null;
@@ -178,6 +200,7 @@ export function createTimeline(el, { dates, totals, droughtPeriods, provisional 
 	function render({ dateIndex, playing }) {
 		placeHead(dateIndex);
 		flags.forEach((b) => b.setAttribute("aria-current", String(+b.dataset.index === dateIndex)));
+		pairBtns.forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.index === dateIndex)));
 		input.value = dateIndex;
 		const t = totals[dateIndex];
 		const label = fmtMonthLong(dates[dateIndex]);

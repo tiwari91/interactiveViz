@@ -19,6 +19,7 @@ import { createSnapshots } from "./three/snapshot.js";
 import { flyTo, poseOf, poseToPosition, replayPath } from "./three/camera.js";
 import { createDroughtFx } from "./three/droughtFx.js";
 import { driestAt } from "./drought.js";
+import { ORIGINAL_MONTH } from "./data.js";
 import { createControls3D } from "./three/controls3d.js";
 import { getQuality, saveQuality } from "./three/quality.js";
 import { createPulses } from "./three/pulses.js";
@@ -48,7 +49,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		sky: null, // null = follow the page theme
 		comparing: false,
 		links: false,
-		compareIndex: Math.max(0, data.months.indexOf("2014-09")),
+		compareIndex: Math.max(0, data.months.indexOf(ORIGINAL_MONTH)),
 		replaying: false,
 		follow: false,
 	};
@@ -1978,6 +1979,12 @@ export function createView3D(container, data, store, tooltip, audio) {
 		focusReservoir(r) {
 			// Selecting through the store already flies the camera; only refocus a re-pick.
 			if (ctx && store.get().selected === r.id) ctx.focus(r.id);
+		},
+		// Then / Now beside the timeline, before it moves to month i: a running replay stops, and an
+		// open compare shows the other of the two months rather than the same one twice.
+		thenNow(i, other) {
+			if (ui.replaying) stopReplay();
+			if (ui.comparing && ui.compareIndex === i) ui.compareIndex = other;
 		},
 		// Layers panel. Choices made before the scene is built are applied once it is.
 		setLayer(name, on) {

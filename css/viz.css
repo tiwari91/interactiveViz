@@ -314,6 +314,22 @@
 
 .date-readout { min-width: 92px; text-align: right; }
 
+/* Then / Now: the original work's month and the latest one, above the date. */
+.tl-date { display: grid; gap: 7px; justify-items: end; }
+/* One width for every month, so the track beside it does not change size. */
+@media (min-width: 901px) { .tl-date { min-width: 238px; } }
+.then-now { display: flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.then-now button { display: grid; gap: 1px; padding: 4px 10px 5px; border: 0; background: var(--surface); color: var(--ink-2); text-align: left; cursor: pointer; }
+.then-now button + button { border-left: 1px solid var(--line); }
+.then-now button:hover { background: var(--surface-2); color: var(--ink); }
+.then-now button:focus-visible { outline-offset: -3px; }
+.then-now button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.then-now button[aria-pressed="true"]:focus-visible { outline-color: var(--accent-ink); }
+.tn-word { font: 600 0.7rem/1.2 var(--font-body); }
+.tn-word em { font-weight: 400; }
+.tn-month { display: flex; gap: 7px; font: 500 0.78rem/1.25 var(--font-body); white-space: nowrap; }
+.tn-month b { font-weight: 600; }
+
 .date-readout .month { display: block; color: var(--ink); font: 650 1.15rem/1.2 var(--font-display); }
 
 .date-readout .meta { display: block; color: var(--ink-3); font-size: 0.75rem; }
@@ -404,7 +420,9 @@
 	.toolbar { padding: 10px 12px; }
 	.legend { gap: 6px 14px; }
 	.timeline { grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; padding: 10px 12px 12px; }
-	.date-readout { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: baseline; justify-content: space-between; text-align: left; }
+	.tl-date { grid-column: 1 / -1; grid-row: 1; justify-items: stretch; }
+	.then-now button { flex: 1; padding-block: 7px; }
+	.date-readout { display: flex; align-items: baseline; justify-content: space-between; text-align: left; }
 	.summary { padding: 14px 12px; gap: 12px; }
 	.summary .big { font-size: 1.6rem; }
 	.stage-hint { display: none; }

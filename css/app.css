@@ -415,6 +415,7 @@ main > .intro, main > .about, main > .exhibitions, main > .research { max-width:
 .welcome-actions button:hover { border-color: var(--ink-3); }
 .welcome-close { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); font-size: 1.3rem; line-height: 1; cursor: pointer; }
 .welcome-close:hover { color: var(--ink); background: var(--surface-2); }
+.stage:has(.welcome) .stage-hint { visibility: hidden; }
 @media (max-width: 560px) { .welcome { left: 8px; top: 8px; bottom: auto; width: calc(100% - 16px); padding: 12px 14px 10px; } }
 
 /* Sidebar reservoir quick search */

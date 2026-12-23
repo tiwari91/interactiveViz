@@ -52,6 +52,9 @@ The original 2016 page is kept, unchanged apart from data paths, in [`legacy/`](
   whole outline of the state, centred between the toolbar and the bottom buttons, turned so its long side uses the width.
   It is worked out from the stage's size (`fitPose` in `js/three/scene.js`) and follows a window resize. Portrait phones keep
   a fixed view.
+- **Then / Now.** Two buttons above the date switch between September 2014, the month of the 2016 work the page opens on,
+  and the latest month in the data. They work in 2D, 3D and Wood; a provisional latest month says so. With Compare open,
+  they keep the two months side by side.
 - Opens in 3D (2D if WebGL is off); `?mode=2d` or a previous choice of 2D is remembered.
 - One shared **timeline** (play/pause and scrub over a statewide storage sparkline), legend and summary panel
   for both views. Light/dark theme, works on phones.
@@ -237,7 +240,7 @@ saves screenshots to `tests/screenshots/`.
 CHROME_BIN=/path/to/chrome-headless-shell node tests/check.mjs
 # PLAYWRIGHT_FROM=/path/to/package.json selects which install of playwright to load
 # ONLY=zoom (or layers, drought, years) runs one group of checks, in a couple of minutes
-# SECTION=base (or 2d, 3d-a, 3d-b, motion, ux, phone) runs one part; ux covers the state view and label overlaps
+# SECTION=base (or 2d, 3d-a, 3d-b, motion, ux, phone) runs one part; ux covers the state view, label overlaps and Then / Now
 ```
 
 On a Mac the checks draw with the GPU through Metal, so the full run takes about 8 minutes; elsewhere they use

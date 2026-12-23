@@ -33,7 +33,8 @@ export function flyTo(THREE, camera, controls, dest, duration = 1400, how = "") 
 	const start = performance.now();
 	return (now) => {
 		const to = typeof dest === "function" ? dest() : dest;
-		const t = Math.min(1, (now - start) / duration);
+		// (a frame's own time can lie just before the start)
+		const t = Math.min(1, Math.max(0, (now - start) / duration));
 		const p = lerpPose(from, to, how === "in" ? t * t : how === "out" ? 1 - (1 - t) * (1 - t) : ease(t));
 		// Lift a little mid-flight so long moves arc over the terrain.
 		if (!how) p.dist *= 1 + Math.sin(Math.PI * t) * 0.25 * Math.min(1, Math.abs(from.dist - to.dist) / to.dist + 0.3);

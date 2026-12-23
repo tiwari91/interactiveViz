@@ -5,7 +5,7 @@
 import { fbm, hash2 } from "./world.js";
 import { bulgeOf, isConcrete, damTypeOf, specOf, structureOf } from "./damTypes.js";
 
-const LAKE_DIRECTION = { ISB: [ 0.05, 0.04 ], COY: [ 0.02, 0.03 ], WSN: [ 0.05, 0.03 ], FOL: [ 0.05, 0.04 ], NML: [ 0.02, 0.06 ] };
+const LAKE_DIRECTION = { ISB: [ 0.05, 0.04 ], COY: [ 0.02, 0.03 ], WSN: [ 0.05, 0.03 ], FOL: [ 0.05, 0.044 ], NML: [ 0.02, 0.06 ] };
 // Where the canyon below a dam ends (length, sideways), for the few whose best-looking end by the
 // search in makeBasin leaves the river in a hollow a little further on.
 const CANYON_END = {

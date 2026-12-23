@@ -245,7 +245,7 @@ const FRAG = `
 		float optic = max(d, 0.0) * mix(2.4, 4.2, full) * (0.8 + 0.4 * gN2.r);
 		float silt = clamp(0.15 + 0.75 * rel, 0.0, 1.0);
 		vec3 through = exp(-optic * mix(vec3(2.1, 1.0, 1.15), vec3(2.6, 1.9, 2.5), silt * 0.6));
-		vec3 bodyC = mix(vec3(0.008, 0.032, 0.032), vec3(0.036, 0.055, 0.036), silt * 0.75);
+		vec3 bodyC = mix(vec3(0.011, 0.042, 0.04), vec3(0.046, 0.068, 0.046), silt * 0.75);
 		vec3 lightUp = landLight(vec3(0.0, 1.0, 0.0), 0.35 + 0.65 * shade);
 		vec3 body = (stones * vec3(0.5, 0.5, 0.42) * through + bodyC * (1.0 - through)) * lightUp;
 		vec3 col = mix(body, sky, fres);
@@ -290,7 +290,7 @@ const FRAG = `
 
 		// ---- Bed and banks above the water
 		float up = -d; // height above the water, in depths of the channel
-		float gapUp = (channel(s + 0.02) - z) / 0.02;
+		float gapUp = (channel(s + 0.02) - z) / 0.02 * (1.0 - 0.8 * smoothstep(-0.1, -0.7, z));
 		vec3 bankN = normalize(vec3(vSky.x * gapUp * 0.32, 1.0, vSky.y * gapUp * 0.32));
 		#ifdef HIGH
 			float st = dot(stones, vec3(0.33));
@@ -311,7 +311,7 @@ const FRAG = `
 		vec3 soil = vec3(0.13, 0.095, 0.06) * (0.6 + 0.8 * grain.b);
 		ground = mix(ground, soil, outside * 0.8);
 		float grassy = smoothstep(0.42, 0.6, tuft.b * 0.45 + tuft.r * 0.35 + 0.3 * smoothstep(-0.05, -0.6, z) + 0.12 * smoothstep(0.12, 0.4, up));
-		vec3 green = mix(vec3(0.06, 0.1, 0.022), vec3(0.17, 0.145, 0.05), uDryG * 0.75) * (0.5 + 1.0 * tuft.b);
+		vec3 green = mix(vec3(0.05, 0.075, 0.022), vec3(0.16, 0.135, 0.05), uDryG * 0.75) * (0.5 + 1.0 * tuft.b);
 		ground = mix(ground, green, grassy * smoothstep(0.1, 0.35, up) * (0.25 + 0.75 * outside));
 		ground *= landLight(bankN, shade);
 		// Dry run-out below a spillway: a stony bed that wets as the spill starts.

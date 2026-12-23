@@ -6,6 +6,7 @@
 import { createRouter, stripGeometry, placeStrip, smoothCourse, KIND, ACROSS, CLIMB } from "./outflowPaths.js";
 import { stemLines, STEM_DAM, STEM_REACH } from "./mainRivers.js";
 import { BANK, riverMaterial, widthFor } from "./riverShader.js";
+import { createRiverRocks } from "./riverRocks.js";
 
 // Spray: thrown up low where falling water lands, then drifting off down the river as it thins.
 const MIST_VERT = `
@@ -214,6 +215,9 @@ function rowShapes(strips, count, surface) {
 			return Math.max(0, c[a][1] - c[b][1]) / Math.max(0.1, st.alongs[b] - st.alongs[a]);
 		});
 		const seed = st.start % 97;
+		st.thread = [];
+		st.riffle = [];
+		st.fall = [];
 		for (let i = 0; i <= last; i++) {
 			const bend = mean(raw, i, 3);
 			const half = st.halves[i];
@@ -230,9 +234,13 @@ function rowShapes(strips, count, surface) {
 				if (st.kind !== KIND.CHUTE) for (const r of [ 1.2, 2.6, 5 ]) h = Math.max(h, (surface(c[i][0] + sx * (half + r) * side, c[i][2] + sz * (half + r) * side) - c[i][1]) / (half + r));
 				return Math.min(1.2, h * 0.35);
 			});
+			const fall = mean(fallAt, i, 2) * 0.35;
+			st.thread.push(thread);
+			st.riffle.push(riffle);
+			st.fall.push(fall);
 			for (let k = 0; k < ACROSS.length; k++) {
 				const v = st.start + i * ACROSS.length + k;
-				shape.set([ half, bend, mean(fallAt, i, 2) * 0.35 ], v * 3);
+				shape.set([ half, bend, fall ], v * 3);
 				bed.set([ thread, riffle, ...hills ], v * 4);
 			}
 		}
@@ -1075,10 +1083,32 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		}
 	}
 
+	// How far a drawn row stands off the ground at its worst, between its points too.
+	const hangs = (st, i, P) => {
+		let worst = 0;
+		for (let c = 0; c < ACROSS.length; c++) {
+			const v = (st.start + i * ACROSS.length + c) * 3;
+			const w = c < ACROSS.length - 1 ? v + 3 : v;
+			worst = Math.max(worst, Math.abs(P[v + 1] - ground(P[v], P[v + 2])));
+			worst = Math.max(worst, Math.abs((P[v + 1] + P[w + 1]) / 2 - ground((P[v] + P[w]) / 2, (P[v + 2] + P[w + 2]) / 2)));
+		}
+		return worst;
+	};
 	const positions = new Float32Array(out.count * 3);
 	for (const st of strips) {
 		st.halves = stripHalves(st);
 		placeStrip(st, st.centre, (i) => st.halves[i], st.sample, positions);
+		if (st.kind === KIND.CHUTE) continue;
+		// Where a wide row would hang over a dip in the ground, it is drawn in until it lies on it.
+		for (let round = 0, moved = true; moved && round < 6; round++) {
+			moved = false;
+			for (let i = 0; i < st.rows; i++) {
+				if (hangs(st, i, positions) < 0.3) continue;
+				for (let k = Math.max(0, i - 1); k <= Math.min(st.rows - 1, i + 1); k++) st.halves[k] *= 0.88;
+				moved = true;
+			}
+			if (moved) placeStrip(st, st.centre, (i) => st.halves[i], st.sample, positions);
+		}
 	}
 	const rows = rowShapes(strips, out.count, ground2);
 	const geom = new THREE.BufferGeometry();
@@ -1165,6 +1195,8 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 
 	const group = new THREE.Group();
 	group.add(ribbon, mistPoints, lights);
+	const boulders = quality === "high" ? createRiverRocks(THREE, strips, { dams: n, release, shared, textures, night }) : null;
+	if (boulders) group.add(boulders.mesh);
 
 	// The strips stand still whatever the month: the shader fills the channel to the month's release.
 	let compareOutlet = null;
@@ -1284,6 +1316,8 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			});
 		},
 		bankPoints,
+		// Boulders in the rivers, for riparian.js to draw.
+		boulders: boulders?.rocks ?? [],
 		nearChute,
 		router,
 		// For tests: each end of every outflow and main-stem ribbon, and how far it is from any

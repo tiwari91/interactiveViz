@@ -414,7 +414,8 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 	};
 	const toePoint = point(muAxis - toe - TOE_OUT, 0, 0.05);
 	const faceBase = point(muAxis - toe, 0);
-	const scale = Math.max(0.6, hw / 4);
+	// (the river's width: it must fit the canyon's floor)
+	const scale = Math.min(0.72, Math.max(0.6, hw / 4));
 
 	// ---- Powerhouse on its levelled bank. ----
 	const units = Math.max(2, spec.penstocks || (concrete ? 3 : 2));
@@ -521,6 +522,18 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 			const [ x, z ] = bs.toWorld(p.u, p.v);
 			return [ x, p.y + 0.05, z ];
 		});
+		// The jet off the bucket lands in the river: its line goes on to the middle of the water, so
+		// no bare strip shows between the two when the chute is dry.
+		{
+			const a = rows[rows.length - 1];
+			const d1 = u0 - a.u + 0.45;
+			const vr = bs.midAt(d1);
+			for (let k = 1; k <= 4; k++) {
+				const t = k / 4;
+				const [ x, z ] = bs.toWorld(lerp(a.u, u0 - d1, t), lerp(a.v, vr, t));
+				chute.push([ x, lerp(a.y, bs.floorAt(d1) + 0.13, t * t) + 0.05, z ]);
+			}
+		}
 		chuteWidth = w * 0.94;
 		// The least the floor stands above the ground, over its whole width.
 		chuteClear = Infinity;
@@ -529,7 +542,7 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 			for (const k of [ -1, -0.5, 0, 0.5, 1 ]) chuteClear = Math.min(chuteClear, p.y - h(p.u - dv * w * k, p.v + du * w * k));
 		});
 		spillTop = chute[0];
-		spillBottom = chute[chute.length - 1];
+		spillBottom = chute[rows.length - 1];
 	} else if (spec.spill === "glory") {
 		// Morning glory: a round concrete lip at the full-lake level, a shaft, and a portal at the foot.
 		const gr = Math.max(0.13, Math.min(0.2, 0.09 * hw));
@@ -553,8 +566,8 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 		const pv = bs.midAt(pd) + side * (bs.floorHalf + 0.12);
 		const py = bs.floorAt(pd) + 0.12;
 		const inward = [ -0.35, side * 0.94 ];
-		box(u0 - pd - inward[0] * 0.12, pv + inward[1] * 0.12, py - 0.4, inward, 0.34, 0.3, 0.2 + 0.4 * CLOSE_V, C.concrete, C.pale, 0, 0, 0.02);
-		box(u0 - pd + inward[0] * 0.055, pv - inward[1] * 0.055, py, inward, 0.02, 0.17, 0.11, C.dark, C.dark, MAT.STEEL);
+		box(u0 - pd - inward[0] * 0.12, pv + inward[1] * 0.12, py - 0.4, inward, 0.3, 0.2, 0.13 + 0.4 * CLOSE_V, C.concrete, C.pale, 0, 0, 0.02);
+		box(u0 - pd + inward[0] * 0.035, pv - inward[1] * 0.035, py, inward, 0.02, 0.11, 0.085, C.dark, C.dark, MAT.STEEL);
 		spillTop = at(u0 - pd, pv - side * 0.06, py + 0.12);
 		spillBottom = at(u0 - pd - 0.18, bs.midAt(pd) + side * 0.2, bs.floorAt(pd) + 0.14);
 		spots.push({ id: r.id, kind: "spill", shape: "jet", a: spillTop, b: spillBottom, width: 0.2 });

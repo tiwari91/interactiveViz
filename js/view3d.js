@@ -204,7 +204,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 		let vScale = 1;
 		const NEAR_EXAG = 2.94;
 		const scaleFor = (d) => {
-			const t = Math.min(1, Math.max(0, (Math.log(d) - Math.log(12)) / (Math.log(320) - Math.log(12))));
+			const t = Math.min(1, Math.max(0, (Math.log(d) - Math.log(9)) / (Math.log(320) - Math.log(9))));
 			return (NEAR_EXAG + (EXAGGERATION - NEAR_EXAG) * t * t * (3 - 2 * t)) / EXAGGERATION;
 		};
 		const fitOff = new THREE.Vector3();

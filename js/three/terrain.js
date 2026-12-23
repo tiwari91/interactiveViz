@@ -324,7 +324,7 @@ vec3 detailOf(sampler2D t, vec2 uv) { return texture2D(t, uv).rgb / max(textureL
 				// Bare banks: cobbles and weathered clay.
 				vec3 cob = detailOf(u_rockfill, vWPos.xz * 0.9);
 				turfP = mix(turfP, ground * mix(vec3(1.0), cob, 0.6), vBare);
-				float rocky = smoothstep(0.3, 0.62, gRock + (rk.g - 1.0) * 0.35 + (gD0.g - 0.5) * 0.3);
+				float rocky = smoothstep(0.22, 0.78, gRock + (rk.g - 1.0) * 0.35 + (gD0.g - 0.5) * 0.3);
 				ground = mix(ground, mix(turfP, rockP, rocky), gClose * uTex);
 				vec3 nx = texture2D(u_cliffN, ux * 0.55).xyz * 2.0 - 1.0;
 				vec3 nz = texture2D(u_cliffN, uz * 0.55).xyz * 2.0 - 1.0;

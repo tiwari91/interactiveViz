@@ -5,7 +5,10 @@
 import { fbm, hash2 } from "./world.js";
 import { bulgeOf, isConcrete, damTypeOf, specOf, structureOf } from "./damTypes.js";
 
-const LAKE_DIRECTION = { ISB: [ 0.05, 0.04 ], COY: [ 0.02, 0.03 ] };
+const LAKE_DIRECTION = { ISB: [ 0.05, 0.04 ], COY: [ 0.02, 0.03 ], WSN: [ 0.05, 0.03 ] };
+// Where the canyon below a dam ends (length, sideways), for the few whose best-looking end by the
+// search in makeBasin leaves the river in a hollow a little further on.
+const CANYON_END = { COY: [ 12, 3 ], CLE: [ 8, 3 ], SHA: [ 12, 2 ], BLB: [ 12, -4 ], SLS: [ 12, -2 ] };
 const DAM_U = 0.82; // dam sits this many half-lengths downstream of the lake centre
 // The vertical scale of the close view (view3d.js) the dams are proportioned for: at that scale a
 // dam's drawn length over its height matches the real one's.
@@ -24,8 +27,8 @@ export function createBasins(data, world) {
 	const byId = new Map(basins.map((b) => [ b.r.id, b ]));
 
 	// Height of the carved surface at a world point, or null if no basin touches it.
-	// Overlapping basins combine continuously: every carve adds its cut, and the
-	// highest raise (rim/abutment) wins, so there are no steps where they meet.
+	// Overlapping basins combine continuously: the deepest cut and the highest raise
+	// (rim/abutment) win, so there are no steps where they meet.
 	// Terrain, water, dams, trees and wildlife ask this for hundreds of thousands of points, so
 	// the basins are bucketed on a coarse grid by their reach box: each query looks at the one or
 	// two basins near the point instead of all of them (same order, so the same result).
@@ -82,7 +85,7 @@ export function createBasins(data, world) {
 			const { s } = p;
 			// The hills one dam stands between never fill in another lake or its canyon.
 			if (delta > 0) for (const o of parts) if (o !== p) delta *= 1 - o.b.claim(o.u, o.v);
-			if (delta < 0) cut += delta;
+			if (delta < 0) cut = Math.min(cut, delta);
 			else raise = Math.max(raise, delta);
 			w = Math.max(w, s.w);
 			// The basin that changes this point most names the zone (for colouring).
@@ -131,7 +134,8 @@ function makeBasin(r, maxCap, world) {
 		uz = -best.cz;
 	}
 	// Where the guess is wrong, the lake's real direction from the dam (lon, lat offsets):
-	// Isabella's main dam sits at the south-west end, the lake runs north-east up the Kern.
+	// Isabella's main dam sits at the south-west end, the lake runs north-east up the Kern; Wishon's
+	// lake keeps clear of Courtright's dam, whose river runs into it.
 	const real = LAKE_DIRECTION[r.id];
 	if (real) {
 		const [ px, pz ] = world.project([ r.lon + real[0], r.lat + real[1] ]);
@@ -202,19 +206,51 @@ function makeBasin(r, maxCap, world) {
 	// hands over to the natural (pit-filled) valley, which drains on its own.
 	let CANYON_L = 12;
 	let vEnd = 0;
-	let floorEnd = Infinity;
-	for (const L of [ 12, 9, 7 ]) {
-		for (let v = -4; v <= 4.001; v += 0.4) {
-			// (a shorter canyon only where the ground there is clearly lower)
-			const g = ground(u0 - L, v) + Math.abs(v) * 0.03 + (12 - L) * 0.06;
-			if (g < floorEnd) {
-				floorEnd = g;
-				vEnd = v;
-				CANYON_L = L;
+	// How well water runs on from a point below the dam over the natural ground: the length it covers
+	// (up to `most`) before it would have to climb. (The same walk as the rivers', outflowPaths.js.)
+	const runsOn = (u, v, most) => {
+		let [ hu, hv ] = [ -1, 0 ];
+		let low = ground(u, v);
+		let len = 0;
+		for (; len < most; len += 0.45) {
+			let best = null;
+			for (let a = -1.2; a <= 1.2001; a += 0.3) {
+				const du = hu * Math.cos(a) - hv * Math.sin(a);
+				const dv = hu * Math.sin(a) + hv * Math.cos(a);
+				const g = ground(u + du * 0.9, v + dv * 0.9) + Math.abs(a) * 0.03;
+				if (!best || g < best.g) best = { g, du, dv };
 			}
+			hu = hu * 0.55 + best.du * 0.45;
+			hv = hv * 0.55 + best.dv * 0.45;
+			if (hu > -0.26) hu = hu * 0.5 - 0.5;
+			const l = Math.hypot(hu, hv);
+			hu /= l;
+			hv /= l;
+			u += hu * 0.45;
+			v += hv * 0.45;
+			const g = ground(u, v);
+			if (g > low + 0.3) break;
+			low = Math.min(low, g);
+		}
+		return Math.min(len, most);
+	};
+	const ends = [];
+	for (const L of [ 12, 9, 7 ]) {
+		// (a shorter canyon only where the ground there is clearly lower)
+		for (let v = -4; v <= 4.001; v += 0.4) ends.push({ L, v, g: ground(u0 - L, v) + Math.abs(v) * 0.03 + (12 - L) * 0.06 });
+	}
+	ends.sort((a, b) => a.g - b.g);
+	let bestEnd = Infinity;
+	for (const e of ends.slice(0, 14)) {
+		const score = e.g + 1.2 * (1 - runsOn(u0 - e.L, e.v, 45) / 45);
+		if (score < bestEnd) {
+			bestEnd = score;
+			vEnd = e.v;
+			CANYON_L = e.L;
 		}
 	}
-	floorEnd = Math.max(0.3, ground(u0 - CANYON_L, vEnd) - 0.12);
+	if (CANYON_END[r.id]) [ CANYON_L, vEnd ] = CANYON_END[r.id];
+	const floorEnd = Math.max(0.3, ground(u0 - CANYON_L, vEnd) - 0.12);
 	const vMid = (d) => vEnd * smooth((d - 2.5) / (CANYON_L - 3.5));
 
 	// The elevation grid (cells of about 1.8 km) is far too coarse for the gorge a dam stands in, so a
@@ -223,11 +259,14 @@ function makeBasin(r, maxCap, world) {
 	let head = Infinity;
 	for (let u = 1; u <= 1.6; u += 0.1) for (let v = -0.6; v <= 0.6; v += 0.1) head = Math.min(head, ground(u * Lu, v * Lv));
 	const tall = spec.small ? 1 : 1.75 + 0.1 * Lu;
-	const lift = Math.max(0, Math.min((head - P0) * 0.75 - 0.15, tall - (P0 + 0.35 - floorEnd)));
+	// (and never less than a low bank above the ground downstream, where that lies higher)
+	const lift = Math.max(0, Math.min((head - P0) * 0.75 - 0.15, tall - (P0 + 0.35 - floorEnd)), floorEnd + 0.02 * CANYON_L + 0.55 - P0);
 	const P = P0 + lift;
 	const crest = P + 0.35;
 	const rim = P + 0.4;
-	const canyonTop = floorEnd + 0.02 * CANYON_L;
+	// The canyon's floor at the dam: where the country drops away steeply below (small mountain
+	// lakes), only as deep as the dam is tall; from its foot the river falls the rest of the way.
+	const canyonTop = Math.max(floorEnd + 0.02 * CANYON_L, crest - tall * 1.15);
 	// Half the crest length: the real length-to-height ratio at the close view's vertical scale.
 	const half = Math.max(1.6, Math.min(5.4, spec.ratio * (crest - canyonTop) * CLOSE_V / 2, Lv * 0.7));
 	gorge = (half - 0.3) / 1.12;
@@ -255,11 +294,11 @@ function makeBasin(r, maxCap, world) {
 	const shoreW = 0.28 + 0.32 * gentle;
 	// Half-width of the flat canyon floor (the river's bed) and of the canyon at the crest's height.
 	const FLOOR = Math.min(0.75, damHalf * 0.3);
-	const floorAt = (d) => floorEnd + 0.02 * Math.max(0, CANYON_L - d);
 	const isWall = isConcrete(type);
 	// How far the downstream face runs out from the crest to its foot (world units, true slopes).
 	const tallClose = (crest - canyonTop) * CLOSE_V;
 	const run = ({ arch: 0.26, earthfill: 2.15, rockfill: 1.55 }[type] ?? 0.8) * tallClose + 0.1;
+	const floorAt = (d) => canyonTop + (floorEnd - canyonTop) * Math.min(1, Math.max(0, (d - run) / (CANYON_L - run)));
 	// Level ground on one bank at the foot of the dam for the powerhouse and its yard.
 	const bank = spec.spill === "chute" ? -spec.side : 1;
 	const pad = { d0: run + 0.06, d1: run + 1.15, w: 0.46, side: bank };

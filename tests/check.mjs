@@ -1075,6 +1075,17 @@ async function waterFromChecks(browser, base) {
 	check("Inflows: every river above a lake starts as a thread and grows, so none has a cut end on a hillside", ends.length > 20 && ends.every((x) => x.start < x.widest * 0.2), `${ends.length} rivers, widest start ${(Math.max(...ends.map((x) => x.start / x.widest)) * 100).toFixed(0)}% of its full width`);
 	const wide = (id) => w.find((x) => x.id === id)?.widest ?? 0;
 	check("Inflows: lakes filled by pipe (Perris, Diamond Valley) have no made-up river; Castaic Creek is small", !wide("PRR") && !wide("DMV") && wide("CAS") > 0 && wide("CAS") < wide("PNF") * 0.6, `Castaic ${wide("CAS").toFixed(2)}, Pine Flat ${wide("PNF").toFixed(2)}`);
+	const dry = [];
+	for (const m of [ "2017-04", "2019-06" ]) { // (both are over 90 percent full in June 2019)
+		await setState(page, { dateIndex: await monthIndex(page, m) });
+		await page.waitForTimeout(3000);
+		dry.push(...await page.evaluate(() => {
+			const c = window.droughtViz.views["3d"].debug();
+			return c.outflow().filter((o) => [ "PRR", "DMV" ].includes(o.id)).map((o) => ({ id: o.id, pct: +o.pct.toFixed(2), length: o.length, water: +(o.width + o.spill + o.mist).toFixed(3), lines: c.riverLinks().filter((l) => l.id === o.id).length }));
+		}));
+	}
+	check("Below Perris and Diamond Valley there is no river, and no water over the spillway even when nearly full (both empty into pipes)", dry.length === 4 && dry.every((o) => !o.length && o.water < 0.01 && !o.lines) && dry.filter((o) => o.pct > 0.9).length === 2, JSON.stringify(dry));
+	await setState(page, { dateIndex: await monthIndex(page, "2017-04") });
 	const says = async (id) => {
 		await setState(page, { selected: id });
 		return page.evaluate(() => { const e = document.querySelector(".detail-from"); return e.hidden ? null : e.textContent; });
@@ -2035,18 +2046,19 @@ async function main() {
 		await page.locator("#reset-view").click();
 		await page.waitForFunction(() => !window.droughtViz.views["3d"].debug().site(), null, { timeout: 30000 });
 		await waitStill(page);
-		// Every dam visibly releases water; the spillway cascade only runs above ~90% full.
+		// Every dam visibly releases water, but for the two that empty into pipes (js/waterFrom.js); the spillway cascade only runs above ~90% full.
 		for (const month of [ "2014-09", "2017-04" ]) {
 			await setState(page, { dateIndex: await monthIndex(page, month) });
 			await page.waitForTimeout(3500);
 			// SwiftShader can run at ~2 fps; let the eased spill values settle before judging them.
-			await page.waitForFunction(() => window.droughtViz.views["3d"].debug().outflow().every((o) => (o.spill > 0.05) === (o.pct !== null && o.pct > 0.9)), null, { timeout: 15000, polling: 500 }).catch(() => {});
+			await page.waitForFunction(() => window.droughtViz.views["3d"].debug().outflow().every((o) => (o.spill > 0.05) === (o.pct !== null && o.pct > 0.9 && ![ "PRR", "DMV" ].includes(o.id))), null, { timeout: 15000, polling: 500 }).catch(() => {});
 			const out = await debug3d(page, "c.outflow()");
-			const wet = out.filter((o) => o.pct !== null && o.pct > 0.003);
+			const piped = (o) => [ "PRR", "DMV" ].includes(o.id);
+			const wet = out.filter((o) => o.pct !== null && o.pct > 0.003 && !piped(o));
 			// Long enough to see, unless it runs straight into the next lake downstream.
 			const bad = wet.filter((o) => !(o.width > 0.3 && (o.length > 3 || o.into || o.joins)));
 			check(`${month}: every dam with water has a visible outflow`, wet.length > 30 && bad.length === 0, `${wet.length} dams, min width ${Math.min(...wet.map((o) => o.width)).toFixed(2)}${bad.length ? `, missing: ${bad.map((o) => o.id).join(",")}` : ""}`);
-			const wrong = out.filter((o) => (o.spill > 0.05) !== (o.pct !== null && o.pct > 0.9));
+			const wrong = out.filter((o) => (o.spill > 0.05) !== (o.pct !== null && o.pct > 0.9 && !piped(o)));
 			check(`${month}: spillway cascade only above 90% full`, wrong.length === 0, `${out.filter((o) => o.spill > 0.05).map((o) => o.id).join(",") || "none spilling"}${wrong.length ? `; wrong: ${wrong.map((o) => `${o.id}@${(o.pct * 100).toFixed(0)}%`).join(",")}` : ""}`);
 		}
 
@@ -2067,7 +2079,9 @@ async function main() {
 		check("No lake carving or water downstream of any dam's face (arch walls included)", below.length > 30 && belowBad.length === 0, belowBad.map((d) => `${d.id} bowl ${d.bowl} wet ${d.wet}`).join(", ") || `${below.length} dams, ${below.filter((d) => d.bulge > 0.1).length} arches`);
 		const chuteMeet = (ends) => ends.filter((e) => !(e.gap < 0.3 && e.dy < 0.3));
 		const chuteFmt = (ends) => { const w = ends.reduce((a, e) => (e.gap > a.gap ? e : a), ends[0]); return `${ends.length} chutes at relief ${ends[0].vScale.toFixed(2)}, worst ${w.id} gap ${w.gap.toFixed(2)} dy ${w.dy.toFixed(2)}`; };
-		const chuteState = await debug3d(page, "c.chuteEnds()");
+		// (Perris's and Diamond Valley's spillways stay dry and have no river to meet)
+		const chuteEnds = async () => (await debug3d(page, "c.chuteEnds()")).filter((e) => ![ "PRR", "DMV" ].includes(e.id));
+		const chuteState = await chuteEnds();
 		check("Spillway chute water runs on to meet the river ribbon (state view)", chuteState.length > 10 && chuteMeet(chuteState).length === 0, chuteMeet(chuteState).map((e) => `${e.id} ${e.gap.toFixed(2)}/${e.dy.toFixed(2)}`).join(", ") || chuteFmt(chuteState));
 
 		// Fly-to: the camera stays above the ground with the dam in view, for the big lakes.
@@ -2081,7 +2095,7 @@ async function main() {
 			if (!(r.clear > 1 && r.dam && r.dist < 60)) flyBad.push(`${id} clear ${r.clear.toFixed(1)} dam ${r.dam} dist ${r.dist.toFixed(0)}`);
 		}
 		check("Fly-to keeps the camera above ground, close, with the dam in view", flyBad.length === 0, flyBad.join("; ") || `${flyIds.length} lakes`);
-		const chuteClose = await debug3d(page, "c.chuteEnds()");
+		const chuteClose = await chuteEnds();
 		check("Spillway chute water meets the river ribbon zoomed in (after the relief rescale)", chuteClose[0].vScale < chuteState[0].vScale && chuteMeet(chuteClose).length === 0, chuteMeet(chuteClose).map((e) => `${e.id} ${e.gap.toFixed(2)}/${e.dy.toFixed(2)}`).join(", ") || chuteFmt(chuteClose));
 		// Zoomed right in over the steepest reservoirs: the camera stays well above the local
 		// terrain (40% of its distance), sees the target past every wall, and the target sits in
@@ -2329,7 +2343,8 @@ async function main() {
 					if (only && g.id !== only) continue;
 					checked++;
 					const at = d.months[m] + " " + g.id;
-					if (!g.hasOut || g.damGap > 1.0) bad.dam.push(at + " " + g.damGap?.toFixed(2));
+					// (both empty into pipes: no river below them either)
+					if ([ "PRR", "DMV" ].includes(g.id) ? g.hasOut : !g.hasOut || g.damGap > 1.0) bad.dam.push(at + " " + g.damGap?.toFixed(2));
 					// (pipes fill Perris and Diamond Valley: no river is drawn above them, js/waterFrom.js)
 					if ([ "PRR", "DMV" ].includes(g.id) ? g.hasIn : !g.hasIn || g.waterGap > 0.3) bad.water.push(at + " " + g.waterGap?.toFixed(2));
 					if (g.lineGap > 2.5) bad.line.push(at + " " + g.lineGap.toFixed(2));
@@ -2337,7 +2352,7 @@ async function main() {
 			}
 			return { checked, bad };
 		})()`);
-		check("Every outflow starts at its dam (drought, wet, lows)", riverGaps.checked > 100 && riverGaps.bad.dam.length === 0, `${riverGaps.checked} lake-months${riverGaps.bad.dam.length ? `; ${riverGaps.bad.dam.slice(0, 6).join(", ")}` : ""}`);
+		check("Every outflow starts at its dam (drought, wet, lows); dams that empty into pipes have none", riverGaps.checked > 100 && riverGaps.bad.dam.length === 0, `${riverGaps.checked} lake-months${riverGaps.bad.dam.length ? `; ${riverGaps.bad.dam.slice(0, 6).join(", ")}` : ""}`);
 		check("Every inflow reaches the current water (drought, wet, lows); lakes filled by pipe have none", riverGaps.bad.water.length === 0, riverGaps.bad.water.slice(0, 6).join(", ") || "none short");
 		check("No gaps inside any river line", riverGaps.bad.line.length === 0, riverGaps.bad.line.slice(0, 6).join(", ") || "none");
 		// Each dam's outflow ribbon is drawn starting at the foot of the dam's downstream face, as

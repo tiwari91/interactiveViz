@@ -2,6 +2,7 @@
 // tints, dam releases, river widths and how dry the land looks.
 import { markColor, NO_DATA_COLOR } from "../scales.js";
 import { createRelease, smoothstep } from "../release.js";
+import { riverBelow } from "../waterFrom.js";
 
 // How far the grass has cured by calendar month (0 = January), in an average year.
 const SEASON = [ 0.25, 0.15, 0.05, 0, 0.1, 0.45, 0.8, 1, 1, 0.9, 0.65, 0.4 ];
@@ -67,8 +68,8 @@ export function createSnapshots(data, basins, foamSpots) {
 			levels.push(b.levelFor(pct));
 			tints.push(markColor(b.r, pct) ?? NO_DATA_COLOR);
 			visible.push(pct !== null && pct > 0.003);
-			const out = pct === null ? 0 : Math.min(1, Math.max(0.15, pct * 0.95));
-			const sp = pct !== null && pct > 0.9 ? smoothstep(0.9, 1.0, pct) : 0;
+			const out = pct === null || !riverBelow(b.r.id) ? 0 : Math.min(1, Math.max(0.15, pct * 0.95));
+			const sp = pct !== null && pct > 0.9 && riverBelow(b.r.id) ? smoothstep(0.9, 1.0, pct) : 0;
 			outlet.push(out);
 			spill.push(sp);
 		}

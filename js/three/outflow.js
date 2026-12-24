@@ -3,7 +3,7 @@
 // water down spillway chutes when a lake is above ~90% full, mist at the base,
 // and small warm lights on the dam at night. Width, speed, foam and mist follow
 // the same release value that drives the dam's sound (release.js).
-import { riverShare } from "../waterFrom.js";
+import { riverBelow, riverShare } from "../waterFrom.js";
 import { createRouter, stripGeometry, placeStrip, smoothCourse, KIND, ACROSS, CLIMB } from "./outflowPaths.js";
 import { stemLines, STEM_DAM, STEM_REACH } from "./mainRivers.js";
 import { BANK, riverMaterial, widthFor } from "./riverShader.js";
@@ -683,6 +683,10 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	const order = list.map((_, i) => i).sort((a, b) => list[b].r.capacity - list[a].r.capacity);
 	for (const di of order) {
 		const b = list[di];
+		if (!riverBelow(b.r.id)) {
+			outSeq[di] = [];
+			continue;
+		}
 		const info = dams.info.get(b.r.id);
 		// From the downstream toe, along the canyon floor, then downhill.
 		// Arch dams bulge upstream, so start below the dam line, never in the lake.

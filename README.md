@@ -128,7 +128,7 @@ Code: `js/three/site.js` (the scene), `js/three/siteLand.js` (heights and the da
 - The dashed line from Pyramid Lake to Castaic Lake is the Angeles Tunnel, 7.2 miles underground
   ([Federal Register 2020-02809](https://www.govinfo.gov/content/pkg/FR-2020-02-12/html/2020-02809.htm)). Its path here is
   approximate. Rivers above the lakes on the state map are found from the relief, not surveyed; Perris and Diamond Valley
-  have none, because pipes fill them.
+  have none, above or below, because pipes fill and empty them (sources in `js/waterFrom.js`).
 
 ### River bed photos
 

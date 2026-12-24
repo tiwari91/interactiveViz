@@ -3,6 +3,7 @@
 // plus the linked gauges' measured flow; the spillway runs above ~90% full.
 import { flowAt } from "./data.js";
 import { flowScale } from "./scales.js";
+import { riverBelow } from "./waterFrom.js";
 
 export const smoothstep = (a, b, x) => {
 	const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -28,8 +29,9 @@ export function createRelease(data) {
 		const p = pct ?? 0;
 		return {
 			pct,
-			outlet: pct === null ? 0 : Math.min(1, 0.12 + 0.45 * smoothstep(0.25, 0.95, p) + 0.45 * boost),
-			spill: pct === null ? 0 : smoothstep(0.9, 0.985, p),
+			// (a dam that empties into a pipe shows no water at its foot)
+			outlet: pct === null || !riverBelow(r.id) ? 0 : Math.min(1, 0.12 + 0.45 * smoothstep(0.25, 0.95, p) + 0.45 * boost),
+			spill: pct === null || !riverBelow(r.id) ? 0 : smoothstep(0.9, 0.985, p),
 		};
 	}
 

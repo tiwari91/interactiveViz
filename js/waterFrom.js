@@ -40,3 +40,16 @@ export const waterFrom = (id) => OTHER[id] ?? NID[id] ?? null;
 // How wide the river above a lake is drawn, beside a lake that a river fills (1). Lakes filled by pipe have none.
 const RIVER_SHARE = { PRR: 0, DMV: 0, CAS: 0.5, PYM: 0.4, WHI: 0.5 };
 export const riverShare = (id) => RIVER_SHARE[id] ?? 1;
+
+// Dams with no river below them: their water leaves by pipe, so none is drawn and no water runs over their spillways.
+//  - Diamond Valley: "drawn through the inlet/outlet tower and then a 2,300-foot-long pressure tunnel" to the pumping
+//    plant at its foot, then to the San Diego Canal and by pipe. Metropolitan Water District, Wadsworth plant fact sheet:
+//    https://d1q0afiq12ywwq.cloudfront.net/media/18654/642_facilities_hiram_wadsworth.pdf
+//    No source found has it feeding Warm Springs Creek, which rises in the valley west of it.
+//  - Perris: "the terminus of the East Branch"; only Metropolitan takes water from it. State Water Project watershed
+//    sanitary survey, 2016 update: https://scwa2.com/wp-content/uploads/2020/01/N21e.2017-SWP-Sanitary-Survey-Update_reduced_version-ID-253435.pdf
+//    That water leaves by tunnel and pipeline: https://www.southlandholdings.com/featured-projects/perris-dam-outlet-works/
+//    Only an emergency release would run over the ground, to the Perris Valley Channel:
+//    https://californiawaternewsdaily.com/infrastructure/perris-dam-draft-environmental-impact-report-released-by-dwr/
+const NO_RIVER_BELOW = new Set([ "PRR", "DMV" ]);
+export const riverBelow = (id) => !NO_RIVER_BELOW.has(id);

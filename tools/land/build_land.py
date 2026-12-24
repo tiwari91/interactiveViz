@@ -53,7 +53,7 @@ SITES = {
 		crop=(-121.625, 39.44, -121.265, 39.75), px=[(421, 403), (672, 589)], bulge=0.075, run=425, span=1080, trace=True,
 		walls=[[(421, 403), (400, 388), (371, 346), (343, 316), (325, 300)], [(672, 589), (690, 594)]],
 		pool=274.3, crest=282.6, river=68.5, water=205.2, base=70.0, cell=30, near=1440, mid=5400, steps=(10, 30, 90),
-		ponds=[dict(level=68.5, name="Thermalito Diversion Pool", tol=0.75), dict(level=41.1, name="Thermalito Afterbay")],
+		ponds=[dict(level=68.5, name="Thermalito Diversion Pool", tol=0.75, within=(-5300, -950, 0, 900)), dict(level=41.1, name="Thermalito Afterbay")],
 		chute=dict(px=[(414, 393), (405, 400), (388, 414), (359, 437), (330, 460), (296, 487), (268, 509)], half=27.2, gates=8, sill=248.0),
 		weirs=[dict(px=[(401, 389), (371, 346), (345, 318)], top=274.6)],
 	),
@@ -451,7 +451,10 @@ def build(sid, S, rating):
 	pooled = np.zeros(z.shape)
 	for p in S["ponds"]:
 		flat = np.abs(z - p["level"]) < p.get("tol", 0.16)
-		flat &= blur(flat.astype("f8"), 2) > 0.5
+		if "within" in p:
+			a, b, c, d = p["within"]
+			flat &= (xx > a) & (xx < c) & (yy > b) & (yy < d)
+		flat &= blur(flat.astype("f8"), 2) > (0.3 if "within" in p else 0.5)
 		if flat.sum() * g * g < 2e5:
 			continue
 		_, _, inside = nearest(~flat)

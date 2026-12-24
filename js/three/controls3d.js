@@ -60,7 +60,14 @@ export function createControls3D(stage, data, handlers) {
 			</select>
 			<p class="compare-stat js-stat-left" aria-live="polite"></p>
 		</div>
-		<div class="compare-tag compare-right"><span class="js-compare-now"></span><p class="compare-stat js-stat-right" aria-live="polite"></p></div>
+		<div class="compare-tag compare-right">
+			<span class="js-compare-now"></span>
+			<select class="js-compare-right" aria-label="Month on the right">
+				${data.months.map((m, i) => `<option value="${i}">${fmtMonth(data.dates[i])}</option>`).join("")}
+			</select>
+			<p class="compare-stat js-stat-right" aria-live="polite"></p>
+		</div>
+		<button type="button" class="compare-exit">Close then and now</button>
 		<div class="compare-handle" role="slider" tabindex="0" aria-label="Compare divider" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50"><span></span></div>`;
 	stage.appendChild(split);
 
@@ -83,11 +90,25 @@ export function createControls3D(stage, data, handlers) {
 	$(".js-quality").addEventListener("change", (e) => handlers.quality(e.target.value));
 	split.querySelector(".js-compare-month").addEventListener("change", (e) => handlers.compareMonth(+e.target.value));
 
+	split.querySelector(".js-compare-right").addEventListener("change", (e) => handlers.rightMonth(+e.target.value));
+	split.querySelector(".compare-exit").addEventListener("click", () => {
+		handlers.compare();
+		$(".js-compare").focus();
+	});
+
 	const handle = split.querySelector(".compare-handle");
 	let frac = 0.5;
 	let stacked = false;
+	let lakeOf;
+	let wasOn = false;
+	// On one dam's land the line stays in the part of the picture beside the detail card.
+	const leastFrac = () => {
+		const card = stage.querySelector(".detail-card");
+		if (stacked || !split.classList.contains("on-land") || !card || card.hidden) return 0.05;
+		return Math.min(0.6, Math.max(0.05, (card.offsetLeft + card.offsetWidth + 130) / stage.clientWidth));
+	};
 	const setFrac = (f) => {
-		frac = Math.min(0.95, Math.max(0.05, f));
+		frac = Math.min(0.95, Math.max(leastFrac(), f));
 		split.style.setProperty("--split", `${frac * 100}%`);
 		handle.setAttribute("aria-valuenow", String(Math.round(frac * 100)));
 		handlers.divider(frac);
@@ -109,7 +130,9 @@ export function createControls3D(stage, data, handlers) {
 	handle.addEventListener("keydown", (e) => {
 		if (e.key === "ArrowLeft" || e.key === "ArrowUp") setFrac(frac - 0.05);
 		if (e.key === "ArrowRight" || e.key === "ArrowDown") setFrac(frac + 0.05);
-		if (e.key.startsWith("Arrow")) e.preventDefault();
+		if (e.key === "Home") setFrac(0);
+		if (e.key === "End") setFrac(0.95);
+		if (/^(Arrow|Home|End)/.test(e.key)) e.preventDefault();
 	});
 	setFrac(0.5);
 
@@ -133,7 +156,8 @@ export function createControls3D(stage, data, handlers) {
 				delete stageRoot.dataset.sky;
 			}
 		},
-		setState({ replaying, comparing, links, sky, quality, compareIndex, dateIndex, follow }) {
+		// land: the dam shown on its real land, if one is: { r, metres(i): its water level in month i, or null }.
+		setState({ replaying, comparing, links, sky, quality, compareIndex, dateIndex, follow, land = null }) {
 			bar.dataset.sky = sky;
 			if (!bar.hidden) stageRoot.dataset.sky = sky;
 			$(".js-follow").setAttribute("aria-pressed", String(Boolean(follow)));
@@ -146,13 +170,38 @@ export function createControls3D(stage, data, handlers) {
 			split.hidden = !comparing;
 			split.querySelector(".js-compare-month").value = String(compareIndex);
 			split.querySelector(".js-compare-now").textContent = fmtMonth(data.dates[dateIndex]);
+			split.classList.toggle("on-land", Boolean(land));
+			$(".js-compare span").textContent = land ? "Then and now" : "Compare";
+			$(".js-compare").title = land ? "Drag a line between two months of this lake" : "Compare two months";
+			split.querySelector(".js-compare-right").value = String(dateIndex);
+			if (land && comparing && split.hidden === false && !wasOn) {
+				const least = leastFrac();
+				setFrac(least > 0.05 ? (least - 130 / stage.clientWidth + 1) / 2 : 0.5);
+			}
+			wasOn = Boolean(land) && comparing;
+			// Months without a reading for this lake cannot be picked.
+			if (comparing && land?.r.id !== lakeOf) {
+				lakeOf = land?.r.id;
+				for (const s of split.querySelectorAll("select")) for (const o of s.options) {
+					const none = Boolean(land) && land.r.series[+o.value] === null;
+					o.disabled = none;
+					o.textContent = fmtMonth(data.dates[+o.value]) + (none ? " (no reading)" : "");
+				}
+			}
+			const own = (i, other) => {
+				const v = land.r.series[i];
+				if (v === null) return "No reading for this lake in this month, so no water is drawn.";
+				const [ a, b ] = [ land.metres(i), land.metres(other) ];
+				const d = a === null || b === null ? 0 : Math.round(a - b);
+				return `<strong>${fmtPct(v / land.r.capacity)}</strong> full${d ? `<span class="compare-keys">water ${Math.abs(d)} m ${d > 0 ? "higher" : "lower"}</span>` : ""}`;
+			};
 			const stat = (i) => {
 				const keys = KEY.map((id) => data.reservoirs.find((r) => r.id === id)).filter(Boolean)
 					.map((r) => `${short(r.name)} ${fmtPct(r.series[i] === null ? null : r.series[i] / r.capacity)}`);
 				return `<strong>${fmtPct(data.totals[i].pct)}</strong> full statewide<span class="compare-keys">${keys.map((k) => `<span>${k}</span>`).join(" · ")}</span>`;
 			};
-			split.querySelector(".js-stat-left").innerHTML = stat(compareIndex);
-			split.querySelector(".js-stat-right").innerHTML = stat(dateIndex);
+			split.querySelector(".js-stat-left").innerHTML = land ? own(compareIndex, dateIndex) : stat(compareIndex);
+			split.querySelector(".js-stat-right").innerHTML = land ? own(dateIndex, compareIndex) : stat(dateIndex);
 		},
 		get divider() {
 			return frac;

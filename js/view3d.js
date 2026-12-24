@@ -26,7 +26,7 @@ import { createControls3D } from "./three/controls3d.js";
 import { getQuality, saveQuality } from "./three/quality.js";
 import { createPulses } from "./three/pulses.js";
 import { createSnow } from "./three/snow.js";
-import { REAL_LAND } from "./three/siteLand.js";
+import { levelOf, REAL_LAND } from "./three/siteLand.js";
 import { createSite } from "./three/site.js";
 import { currentTheme } from "./theme.js";
 
@@ -91,6 +91,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			ui.compareIndex = i;
 			syncControls();
 		},
+		rightMonth: (i) => store.set({ dateIndex: i, playing: false }),
 		divider: () => {},
 	});
 
@@ -99,7 +100,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 	}
 
 	function syncControls() {
-		controls.setState({ ...ui, sky: skyName(), dateIndex: store.get().dateIndex });
+		controls.setState({ ...ui, sky: skyName(), dateIndex: store.get().dateIndex, land: ctx?.landNow() ?? null });
 	}
 
 	async function init(progress) {
@@ -618,6 +619,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			labelsLeft?.setPlaces(sitePlace);
 			tooltip.hide();
 			lastZoom = 0;
+			syncControls();
 		}
 		function leaveSite(soft = true) {
 			if (!site) return;
@@ -633,6 +635,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			labels.setPlaces(null);
 			labelsLeft?.setPlaces(null);
 			lastZoom = 0;
+			syncControls();
 		}
 		// Every flight: from the real land it first rises until the map takes over again.
 		function fly(dest, ms, how) {
@@ -1298,7 +1301,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			// With the detail card open on a wide stage, shift the picture right so the
 			// flown-to dam is centred in the space beside the card, not under it.
 			const card = stage.querySelector(".detail-card");
-			const shift = card && !card.hidden && w > 760 && !ui.comparing ? Math.round((card.offsetWidth + 12) / 2) : 0;
+			const shift = card && !card.hidden && w > 760 && (!ui.comparing || site) ? Math.round((card.offsetWidth + 12) / 2) : 0;
 			if (shift !== viewShift || (shift && (w !== sc.camera.view?.fullWidth || h !== sc.camera.view?.fullHeight))) {
 				viewShift = shift;
 				if (shift) sc.camera.setViewOffset(w, h, -shift, 0, w, h);
@@ -1758,6 +1761,13 @@ export function createView3D(container, data, store, tooltip, audio) {
 			},
 			// Frame the state for the compare split (wide stages only).
 			// Only from the state view: a close look at one lake stays where it is.
+			// The dam now shown on its real land, for the then-and-now split.
+			landNow() {
+				if (!site) return null;
+				const { r } = site.basin;
+				const { levels } = site.data;
+				return { r, metres: (i) => (r.series[i] === null ? null : levelOf(levels, Math.min(1, r.series[i] / r.capacity))) };
+			},
 			compareView(on) {
 				const now = poseOf(THREE, sc.camera, sc.controls);
 				const cp = comparePose(sc.camera.aspect);
@@ -2198,8 +2208,33 @@ export function createView3D(container, data, store, tooltip, audio) {
 		syncControls();
 	}
 
+	let beforeSplit = null;
+	let splitMonth = -1;
+	// The month itself, or the nearest one in which this lake was read.
+	const withReading = (r, i) => {
+		for (let k = 0; k < r.series.length; k++) for (const j of [ i - k, i + k ]) if (r.series[j] !== null && r.series[j] !== undefined) return j;
+		return i;
+	};
+	// Escape leaves the split first; the detail card (which listens for it too) stays open.
+	document.addEventListener("keydown", (e) => {
+		if (e.key !== "Escape" || !ui.comparing || container.hidden || !ctx?.landNow()) return;
+		e.stopImmediatePropagation();
+		toggleCompare();
+	}, true);
 	function toggleCompare() {
 		ui.comparing = !ui.comparing;
+		const land = ctx?.landNow();
+		if (ui.comparing && land) {
+			// One lake's then and now opens on the drought's September against the wet April of 2017.
+			beforeSplit = store.get().dateIndex;
+			ui.compareIndex = withReading(land.r, data.months.indexOf(ORIGINAL_MONTH));
+			splitMonth = withReading(land.r, data.months.indexOf("2017-04"));
+			store.set({ dateIndex: splitMonth, playing: false });
+		} else if (!ui.comparing && beforeSplit !== null) {
+			// Closed, the page goes back to its month, unless another was picked meanwhile.
+			if (store.get().dateIndex === splitMonth) store.set({ dateIndex: beforeSplit });
+			beforeSplit = null;
+		}
 		if (ui.comparing && store.get().dateIndex === ui.compareIndex) {
 			store.set({ dateIndex: Math.max(0, data.months.indexOf("2017-04")) });
 		}

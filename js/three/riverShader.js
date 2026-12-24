@@ -93,6 +93,7 @@ const FRAG = `
 	uniform vec3 uSkyTop;
 	uniform vec3 uSkyHorizon;
 	uniform float uDryG;
+	uniform float uReal;
 	uniform sampler2D uNoise;
 	uniform sampler2D uWaves;
 	uniform sampler2D uPebbles;
@@ -247,6 +248,8 @@ const FRAG = `
 		float toward = dot(normalize(R.xz + vec2(1e-4)), vSky.xy);
 		float hills = mix(vSky.z, vSky.w, smoothstep(-0.5, 0.5, toward)) + 0.1 + 0.12 * gN2.b;
 		vec3 land = mix(vec3(0.055, 0.075, 0.03), vec3(0.2, 0.155, 0.07), uDryG) * landLight(vec3(0.0, 1.0, 0.0), 0.7);
+		// (At true scale the banks are woods and rock, mostly in their own shade, seen in broken water.)
+		land = mix(land, mix(vec3(0.03, 0.055, 0.045) * landLight(vec3(0.0, 1.0, 0.0), 0.5), sky, 0.4), uReal);
 		sky = mix(land, sky, smoothstep(hills - 0.1, hills + 0.08, R.y));
 		// Looking down through it: stones in the shallows, then the water's own green to brown-green.
 		#ifdef HIGH
@@ -360,7 +363,7 @@ const FRAG = `
 		#include <encodings_fragment>
 	}`;
 
-export function riverMaterial(THREE, { brim = 0, dams, high, shared, textures, release, spill, level, night }) {
+export function riverMaterial(THREE, { brim = 0, dams, high, shared, textures, release, spill, level, night, real = false }) {
 	const fill = (glsl) => glsl.replace(/\bDAMS\b/g, String(dams)).replace(/\bBRIM\b/g, brim.toFixed(2));
 	const own = {
 		uTime: shared.uTime,
@@ -376,6 +379,7 @@ export function riverMaterial(THREE, { brim = 0, dams, high, shared, textures, r
 		uSpill: { value: spill },
 		uLevel: { value: level },
 		uDryG: { value: 0.5 },
+		uReal: { value: real ? 1 : 0 },
 		uWater: { value: new THREE.Color(0x2f7186) },
 		uNight: night,
 	};

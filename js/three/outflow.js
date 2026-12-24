@@ -1192,7 +1192,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	const levelU = new Array(n).fill(-100);
 	const spill = new Array(n).fill(0);
 	const night = { value: 0 };
-	const ribbonMat = riverMaterial(THREE, { brim: given ? 0.88 : 0, dams: n, high: quality === "high", shared, textures, release, spill, level: levelU, night });
+	const ribbonMat = riverMaterial(THREE, { brim: given ? 0.88 : 0, dams: n, high: quality === "high", shared, textures, release, spill, level: levelU, night, real: Boolean(given) });
 	const ribbon = new THREE.Mesh(geom, ribbonMat);
 	ribbon.renderOrder = 4;
 	ribbon.frustumCulled = false;

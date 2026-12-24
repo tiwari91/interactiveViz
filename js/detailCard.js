@@ -36,6 +36,7 @@ export function createDetailCard(stage, data, store, sound) {
 		</button>
 		<p class="detail-kicker"></p>
 		<h3 class="detail-title"></h3>
+		<p class="detail-made" hidden>In 3D: lake bottom estimated; houses and trees placed by rule, not real ones.</p>
 		<svg class="detail-dam" role="img"></svg>
 		<dl class="detail-grid"></dl>
 		<p class="detail-from"></p>
@@ -125,6 +126,8 @@ export function createDetailCard(stage, data, store, sound) {
 		const kind = r.floodControl ? " · flood control" : "";
 		el.querySelector(".detail-kicker").textContent = `${DAM_TYPES[damTypeOf(r)]}${kind} · ${r.county} County`;
 		el.querySelector(".detail-title").textContent = r.name;
+		// (said in full, with the sources, in the note at the end of the card)
+		el.querySelector(".detail-made").hidden = !LAND_NOTE[r.id];
 		drawScene(data, r, dateIndex);
 		el.querySelector(".detail-grid").innerHTML = `
 			<div><dt>Full</dt><dd class="num js-full">${fmtPct(pct)}</dd></div>

@@ -1365,6 +1365,28 @@ async function landChecks(browser, base) {
 			check(`Real land (${who}): April 2017's water stands higher, below the crest`, up.level > r.level + 0.1 && up.level < up.crest, `${((up.level - r.level) * 0.42 / 0.008).toFixed(1)} m higher`);
 			await setState(page, { dateIndex: await monthIndex(page, "2014-09") });
 		}
+		if (quality === "high") {
+			// The short note stands high on the card: read without scrolling, above the buttons that stay at its foot.
+			const unseen = [];
+			for (const [ width, height ] of [ [ 1440, 900 ], [ 1280, 720 ] ]) {
+				await page.setViewportSize({ width, height });
+				for (const id of IDS) {
+					await setState(page, { selected: id });
+					await page.waitForTimeout(400);
+					const ok = await page.evaluate(() => {
+						const [ card, e, nav ] = [ ".detail-card", ".detail-made", ".detail-card .detail-nav" ].map((q) => document.querySelector(q));
+						card.scrollTop = 0;
+						const [ c, r, n ] = [ card, e, nav ].map((x) => x.getBoundingClientRect());
+						return /bottom estimated/.test(e.innerText) && /houses and trees placed by rule, not real/.test(e.innerText) && r.height > 0 && r.height < 40 && r.top >= c.top && r.bottom <= Math.min(c.bottom, n.top) && r.bottom < innerHeight;
+					});
+					if (!ok) unseen.push(`${id} ${width}x${height}`);
+				}
+			}
+			await setState(page, { selected: "PNF" });
+			const other = await page.locator(".detail-made").isVisible();
+			await page.setViewportSize({ width: 1440, height: 1000 });
+			check("Real land: the card says, without scrolling at 1440x900 and 1280x720, that the lake bottom is estimated and that houses and trees are placed by rule; only on the seven dams", unseen.length === 0 && !other, unseen.join(", ") || `${IDS.length} dams, two sizes`);
+		}
 		check(`Real land (${quality}): each file is fetched once`, asked.length === new Set(asked).size && asked.length === IDS.length * 3, asked.join(", "));
 		if (quality === "high") {
 			await splitChecks(page, ready, debug);

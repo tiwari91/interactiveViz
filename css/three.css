@@ -83,6 +83,7 @@
 #stage[data-sky="night"] .detail-card dd,
 #stage[data-sky="night"] .detail-card .detail-title,
 #stage[data-sky="night"] .detail-card .detail-from,
+#stage[data-sky="night"] .detail-card .detail-made,
 #stage[data-sky="night"] .detail-card .js-homes { color: #eef3f9; }
 #stage[data-sky="night"] .detail-card .detail-homes { background: rgb(255 255 255 / 7%); }
 #stage[data-sky="night"] .detail-card .detail-kicker,
@@ -365,6 +366,8 @@
 .detail-spark .spark-year { fill: var(--ink-3); font: 400 9px var(--font-mono); }
 
 .detail-from { margin: 0 0 8px; color: var(--ink-2, var(--ink)); font-size: 0.74rem; line-height: 1.35; }
+
+.detail-made { margin: 0 0 6px; color: var(--ink-2, var(--ink)); font-size: 0.7rem; line-height: 1.3; }
 
 .detail-homes { margin: 0 0 8px; padding: 6px 8px; border-left: 3px solid var(--accent, #2f7186); background: color-mix(in srgb, var(--ink) 5%, transparent); }
 

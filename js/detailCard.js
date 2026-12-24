@@ -11,6 +11,20 @@ const d3 = window.d3;
 const landNote = (m) => `In 3D: land and lake outline from the U.S. Geological Survey (3DEP, NHD), at true scale with no vertical exaggeration. The lake bottom below ${m} m is estimated; trees are placed by rule.`;
 const LAND_NOTE = { SHA: landNote(312), FOL: landNote(121), ORO: landNote(205), CLE: landNote(714), NML: landNote(281), DNP: landNote(235), BER: landNote(131) };
 
+// What the stored water would mean for homes. The California Department of Water Resources (California Water
+// Watch) says that one acre-foot serves two families of four for a year; the state's other agencies say one to
+// two homes, so the answer is kept to round numbers.
+const HOMES_PER_AF = 2;
+const ROUND = [ 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10 ];
+export function homesText(af) {
+	const homes = af * HOMES_PER_AF;
+	if (!(homes >= 1000)) return null;
+	const ten = 10 ** Math.floor(Math.log10(homes));
+	const n = ROUND.reduce((a, b) => (Math.abs(b * ten - homes) < Math.abs(a * ten - homes) ? b : a)) * ten;
+	return n >= 1e6 ? `${+(n / 1e6).toFixed(1)} million` : d3.format(",.0f")(n);
+}
+const HOMES_SOURCE = `Two families of four per acre-foot (<a href="https://cww.water.ca.gov/yearly-summary" target="_blank" rel="noopener">California DWR</a>). In fact it is shared: statewide about 42% goes to farms, 47% to rivers and the environment, 11% to cities (<a href="https://cww.water.ca.gov/water-use" target="_blank" rel="noopener">DWR</a>).`;
+
 export function createDetailCard(stage, data, store, sound) {
 	const el = document.createElement("section");
 	el.className = "detail-card";
@@ -25,6 +39,7 @@ export function createDetailCard(stage, data, store, sound) {
 		<h3 class="detail-title"></h3>
 		<svg class="detail-dam" role="img"></svg>
 		<dl class="detail-grid"></dl>
+		<div class="detail-homes"><p class="js-homes"></p><p class="detail-homes-source"></p></div>
 		<svg class="detail-spark" role="slider" tabindex="0" aria-label="Storage history; click or drag to jump to any month"></svg>
 		<div class="detail-sound">
 			<span class="detail-sound-label">Dam sound</span>
@@ -40,6 +55,7 @@ export function createDetailCard(stage, data, store, sound) {
 		</div>
 		<p class="detail-note"></p>`;
 	stage.appendChild(el);
+	el.querySelector(".detail-homes-source").innerHTML = HOMES_SOURCE;
 	const drawScene = createDamScene(el.querySelector(".detail-dam"));
 	el.querySelector(".detail-close").addEventListener("click", () => store.set({ selected: null }));
 	const orderedIds = [ ...data.reservoirs ].filter((r) => r.hasData).sort((a, b) => b.capacity - a.capacity).map((r) => r.id);
@@ -116,6 +132,9 @@ export function createDetailCard(stage, data, store, sound) {
 			<div><dt>Capacity</dt><dd class="num">${fmtAF(r.capacity)}</dd></div>
 			<div><dt>Built</dt><dd class="num">${r.yearBuilt}</dd></div>
 			${ofAvgAt(data, r, dateIndex) === null ? "" : `<div><dt>Of ${d3.timeFormat("%b")(data.dates[dateIndex])} avg</dt><dd class="num js-ofavg">${fmtPct(ofAvgAt(data, r, dateIndex))}</dd></div>`}`;
+		const homes = storage === null ? null : homesText(storage);
+		el.querySelector(".detail-homes").hidden = !homes;
+		if (homes) el.querySelector(".js-homes").textContent = `Enough for about ${homes} homes for a year, if all of it went to homes.`;
 		const y = d3.timeFormat("%Y");
 		const range = `${y(data.dates[0])}–${y(data.dates[data.dates.length - 1])}`;
 		const notes = reservoirNotes(data, r, dateIndex);

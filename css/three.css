@@ -77,9 +77,13 @@
 	backdrop-filter: blur(10px);
 	-webkit-backdrop-filter: blur(10px);
 }
+#stage[data-sky="night"] .detail-card dd,
+#stage[data-sky="night"] .detail-card .js-homes { color: #eef3f9; }
+#stage[data-sky="night"] .detail-card .detail-homes { background: rgb(255 255 255 / 7%); }
 #stage[data-sky="night"] .detail-card .detail-kicker,
 #stage[data-sky="night"] .detail-card dt,
 #stage[data-sky="night"] .detail-card .detail-note,
+#stage[data-sky="night"] .detail-card .detail-homes-source,
 #stage[data-sky="night"] .detail-card .detail-sound-label,
 #stage[data-sky="night"] .detail-card .spark-year,
 #stage[data-sky="night"] .detail-card .spark-cap { color: #a7b7ca; fill: #a7b7ca; }
@@ -202,6 +206,37 @@
 
 .compare-keys span { white-space: nowrap; }
 
+/* One dam's then and now: a month picker on the right as well, and the way out on the divider. */
+.compare-split .js-compare-right, .compare-split .compare-exit { display: none; }
+
+.compare-split.on-land .js-compare-right { display: block; }
+
+.compare-split.on-land .js-compare-now { display: none; }
+
+.compare-split.on-land .compare-tag { top: 104px; }
+
+.compare-split.on-land .compare-exit {
+	position: absolute;
+	bottom: 76px;
+	left: var(--split);
+	display: block;
+	height: 32px;
+	padding: 0 14px;
+	border: 1px solid rgb(255 255 255 / 45%);
+	border-radius: 999px;
+	background: rgb(14 22 34 / 86%);
+	color: #fff;
+	font-size: 0.8rem;
+	font-weight: 600;
+	transform: translateX(-50%);
+	cursor: pointer;
+	pointer-events: auto;
+}
+
+.compare-split.on-land .compare-exit:hover, .compare-split.on-land .compare-exit:focus-visible { background: #22324a; }
+
+.compare-split.on-land.stacked .compare-exit { bottom: auto; top: calc(var(--split) + 18px); left: auto; right: 10px; transform: none; }
+
 .compare-tag select, .compare-tag span {
 	display: inline-block;
 	padding: 4px 10px;
@@ -219,6 +254,8 @@
 	z-index: 5;
 	width: 280px;
 	max-width: calc(100% - 24px);
+	max-height: calc(100% - 24px);
+	overflow: hidden auto;
 	padding: 14px 16px 12px;
 	border: 1px solid var(--line);
 	border-radius: 12px;
@@ -314,6 +351,16 @@
 
 .detail-spark .spark-year { fill: var(--ink-3); font: 400 9px var(--font-mono); }
 
+.detail-homes { margin: 0 0 8px; padding: 6px 8px; border-left: 3px solid var(--accent, #2f7186); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+
+.detail-homes p { margin: 0; color: var(--ink); font-size: 0.78rem; line-height: 1.35; }
+
+.detail-homes .detail-homes-source { margin-top: 2px; color: var(--ink-3); font-size: 0.66rem; }
+
+.detail-homes a { color: inherit; }
+
+.detail-homes[hidden] { display: none; }
+
 .detail-note { margin: 6px 0 0; color: var(--ink-3); font-size: 0.7rem; }
 
 @media (max-width: 560px) {
@@ -339,7 +386,8 @@
 	.detail-dam { margin-bottom: 6px; }
 	.detail-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px 8px; margin-bottom: 4px; }
 	.detail-grid dd { font-size: 0.72rem; }
-	.detail-spark, .detail-note { display: none; }
+	.detail-spark, .detail-note, .detail-homes-source { display: none; }
+	.detail-homes { padding: 3px 6px; margin-bottom: 4px; }
 	.compare-tag { top: 84px; }
 	.compare-tag .compare-stat .compare-keys { display: none; }
 }

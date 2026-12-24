@@ -2,7 +2,7 @@
 //   CHROME_BIN=/path/to/chrome-headless-shell node tests/check.mjs
 //   PLAYWRIGHT_FROM (or PW_REQUIRE)=/path/to/package.json picks the playwright install.
 //   CHROME_ARGS replaces the default GL flags (Metal on a Mac, SwiftShader elsewhere).
-//   ONLY=zoom | layers | drought | firstvisit | years runs one group of checks.
+//   ONLY=zoom | layers | drought | firstvisit | years | water | land runs one group of checks.
 //   SECTION=base,2d,3d-a,3d-b,motion,ux,land,phone runs only those parts; node tests/run.mjs runs all parts side by side.
 //   SHOTS=all also saves the screenshot gallery (close-ups and dam angles), which no check reads.
 // Serves the repo on a free port, runs the checks, saves screenshots to tests/screenshots/.
@@ -1067,11 +1067,123 @@ async function thenNowChecks(browser, base) {
 	}
 }
 
-// The surveyed land round Shasta and Folsom (js/three/site.js).
+// Where each lake's water comes from (js/waterFrom.js, js/three/tunnel.js).
+async function waterFromChecks(browser, base) {
+	const { ctx, page, errors } = await openPage(browser, base, { query: "?month=2017-04&quality=high", viewport: { width: 1440, height: 900 } });
+	const w = await page.evaluate(() => window.droughtViz.views["3d"].debug().inflowWidths());
+	const ends = w.filter((x) => !x.fed);
+	check("Inflows: every river above a lake starts as a thread and grows, so none has a cut end on a hillside", ends.length > 20 && ends.every((x) => x.start < x.widest * 0.2), `${ends.length} rivers, widest start ${(Math.max(...ends.map((x) => x.start / x.widest)) * 100).toFixed(0)}% of its full width`);
+	const wide = (id) => w.find((x) => x.id === id)?.widest ?? 0;
+	check("Inflows: lakes filled by pipe (Perris, Diamond Valley) have no made-up river; Castaic Creek is small", !wide("PRR") && !wide("DMV") && wide("CAS") > 0 && wide("CAS") < wide("PNF") * 0.6, `Castaic ${wide("CAS").toFixed(2)}, Pine Flat ${wide("PNF").toFixed(2)}`);
+	const says = async (id) => {
+		await setState(page, { selected: id });
+		return page.evaluate(() => { const e = document.querySelector(".detail-from"); return e.hidden ? null : e.textContent; });
+	};
+	const [ cas, prr, dmv, whi, pnf, cla ] = [ await says("CAS"), await says("PRR"), await says("DMV"), await says("WHI"), await says("PNF"), await says("CLA") ];
+	check("Detail card: one line says where the water comes from; without a source there is no line", /Angeles Tunnel/.test(cas) && /underground/.test(cas) && /California Aqueduct/.test(prr) && /California Aqueduct/.test(dmv) && /Trinity River/.test(whi) && /Clear Creek Tunnel/.test(whi) && /Kings River/.test(pnf) && cla === null, cas);
+	await setState(page, { selected: "CAS" });
+	await waitStill(page);
+	const tag = await page.evaluate(async () => {
+		const c = window.droughtViz.views["3d"].debug();
+		const b = c.basins.byId.get("CAS");
+		c.sc.camera.position.set(b.cx + 4, 28, b.cz - 45);
+		c.sc.controls.target.set(b.cx + 4, 0, b.cz);
+		c.sc.controls.update();
+		await new Promise((r) => setTimeout(r, 1200));
+		const e = document.querySelector(".tunnel-tag");
+		const [ r, s ] = [ e.firstChild.getBoundingClientRect(), document.querySelector(".stage").getBoundingClientRect() ];
+		return { text: e.innerText, seen: e.style.display !== "none" && !e.classList.contains("no-room"), inside: r.left > s.left && r.right < s.right && r.top > s.top && r.bottom < s.bottom };
+	});
+	check("Angeles Tunnel: named as underground beside its line, from the north over Castaic", /Angeles Tunnel \(underground\)/.test(tag.text) && tag.seen && tag.inside, JSON.stringify(tag));
+	await page.locator(".stage").screenshot({ path: path.join(SHOTS, "3d-castaic-tunnel.png") });
+	check("Water sources: zero console errors", errors.length === 0, errors.slice(0, 2).join(" | "));
+	await ctx.close();
+}
+
+// The surveyed land round seven dams (js/three/site.js).
+// The then-and-now line on the surveyed land (js/view3d.js, js/three/controls3d.js).
+async function splitChecks(page, ready, debug) {
+	await setState(page, { selected: "ORO" });
+	await ready(page, "ORO");
+	await setState(page, { dateIndex: await monthIndex(page, "2019-06") });
+	const btn = page.locator(".js-compare");
+	const label = await btn.innerText();
+	await btn.click();
+	await page.waitForTimeout(1500);
+	const read = () => page.evaluate(() => {
+		const d = window.droughtViz.data;
+		const q = (s) => document.querySelector(s);
+		return { open: !q(".compare-split").hidden, left: d.months[+q(".js-compare-month").value], right: d.months[+q(".js-compare-right").value], now: d.months[window.droughtViz.store.get().dateIndex], at: +q(".compare-handle").getAttribute("aria-valuenow"), sel: window.droughtViz.store.get().selected };
+	});
+	const a = await read();
+	check("Then and now: on the land the button opens September 2014 beside April 2017", /Then and now/.test(label) && a.open && a.left === "2014-09" && a.right === "2017-04", JSON.stringify(a));
+	const halves = await debug(page, `(c) => {
+		const cv = document.createElement("canvas");
+		[ cv.width, cv.height ] = [ 200, 100 ];
+		return new Promise((done) => requestAnimationFrame(() => {
+			const g = cv.getContext("2d");
+			g.drawImage(c.sc.renderer.domElement, 0, 0, 200, 100);
+			done([ c.site()?.id ]);
+		}));
+	}`);
+	await page.locator(".compare-handle").focus();
+	for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+	const r = await read();
+	for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowLeft");
+	const l = await read();
+	await page.keyboard.press("Home");
+	const home = await read();
+	const card = await page.evaluate(() => {
+		const [ h, k ] = [ document.querySelector(".compare-handle").getBoundingClientRect(), document.querySelector(".detail-card").getBoundingClientRect() ];
+		return h.left + h.width / 2 - k.right;
+	});
+	await page.keyboard.press("End");
+	const end = await read();
+	check("Then and now: arrow keys, Home and End move the line, and it never goes under the card", halves[0] === "ORO" && r.at > a.at && l.at < r.at && home.at < a.at && end.at > r.at && card >= -2, `${a.at} > ${r.at} > ${l.at}, Home ${home.at}, End ${end.at}, ${card.toFixed(0)} px right of the card`);
+	await page.keyboard.press("Escape");
+	await page.waitForTimeout(400);
+	const out = await read();
+	check("Then and now: Escape closes it first, keeps the dam open and gives the month back", !out.open && out.sel === "ORO" && out.now === "2019-06", `${out.now}`);
+	await btn.click();
+	await page.waitForTimeout(500);
+	await page.locator(".js-compare-right").selectOption(String(await monthIndex(page, "2021-08")));
+	const picked = await read();
+	await page.locator(".stage").screenshot({ path: path.join(SHOTS, "3d-land-split.png") });
+	const exit = page.locator(".compare-exit");
+	const seen = await exit.isVisible();
+	await exit.click();
+	await page.waitForTimeout(300);
+	const left = await read();
+	check("Then and now: the right month can be changed too, and a plain Close button leaves it on that month", picked.now === "2021-08" && picked.left === "2014-09" && seen && !left.open && left.now === "2021-08", `${picked.left} beside ${picked.now}`);
+	// A lake whose readings stop short: months without one are not offered, and the nearest with one stands in.
+	const gap = await page.evaluate(() => {
+		const d = window.droughtViz.data;
+		const r = d.byId.get("NML");
+		const i = d.months.indexOf("2017-04");
+		const kept = r.series[i];
+		r.series[i] = null;
+		window.__kept = [ i, kept ];
+		return i;
+	});
+	await setState(page, { selected: "NML" });
+	await ready(page, "NML");
+	await btn.click();
+	await page.waitForTimeout(500);
+	const missing = await read();
+	const option = await page.evaluate((i) => { const o = document.querySelector(`.js-compare-right option[value="${i}"]`); return [ o.disabled, o.textContent ]; }, gap);
+	check("Then and now: a month without a reading is not offered; the nearest month that has one opens", missing.right !== "2017-04" && /2017-0[2-6]/.test(missing.right) && option[0] && /no reading/.test(option[1]), `${missing.right}; "${option[1]}"`);
+	await page.evaluate(() => { const [ i, v ] = window.__kept; window.droughtViz.data.byId.get("NML").series[i] = v; });
+	await page.keyboard.press("Escape");
+	await page.waitForTimeout(300);
+}
+
 async function landChecks(browser, base) {
-	const files = Object.fromEntries([ "SHA", "FOL" ].map((id) => [ id, JSON.parse(fs.readFileSync(path.join(ROOT, "data", "land", `${id}.json`), "utf8")) ]));
+	const IDS = [ "SHA", "FOL", "ORO", "CLE", "NML", "DNP", "BER" ];
+	const files = Object.fromEntries(IDS.map((id) => [ id, JSON.parse(fs.readFileSync(path.join(ROOT, "data", "land", `${id}.json`), "utf8")) ]));
 	const size = [ "SHA", "FOL" ].flatMap((id) => [ `${id}.json`, `${id}.bin.gz` ]).reduce((a, f) => a + fs.statSync(path.join(ROOT, "data", "land", f)).size, 0);
 	check("Real land: both dams' files together stay under 1.5 MB", size < 1.5e6, `${(size / 1024).toFixed(0)} KB`);
+	const sizes = IDS.map((id) => [ id, [ `${id}.json`, `${id}.bin.gz`, `${id}-towns.json.gz` ].reduce((a, f) => a + fs.statSync(path.join(ROOT, "data", "land", f)).size, 0) / 1024 ]);
+	check("Real land: each of the five later dams' files, towns too, stay under 450 KB (Shasta and Folsom under 600)", sizes.every(([ id, kb ]) => kb < (id === "SHA" || id === "FOL" ? 600 : 450)), sizes.map(([ id, kb ]) => `${id} ${kb.toFixed(0)}`).join(", "));
 	const debug = (page, fn, arg) => page.evaluate(`(${fn})(window.droughtViz.views["3d"].debug(), ${JSON.stringify(arg ?? null)})`);
 	const ready = async (page, id) => {
 		await page.waitForFunction((x) => {
@@ -1086,11 +1198,11 @@ async function landChecks(browser, base) {
 		page.on("request", (r) => /data\/land\//.test(r.url()) && asked.push(r.url().split("/").pop()));
 		const early = await page.evaluate(() => performance.getEntriesByType("resource").filter((e) => /data\/land\//.test(e.name)).length);
 		if (quality === "high") {
-			await setState(page, { selected: "ORO" });
+			await setState(page, { selected: "PNF" });
 			await page.waitForTimeout(2500);
-			check("Real land: not loaded with the page nor for another dam, which keeps the state map", early === 0 && asked.length === 0 && await debug(page, "(c) => !c.site()"), `${early} at start, ${asked.length} for Oroville`);
+			check("Real land: not loaded with the page nor for another dam, which keeps the state map", early === 0 && asked.length === 0 && await debug(page, "(c) => !c.site()"), `${early} at start, ${asked.length} for Pine Flat`);
 		}
-		for (const id of [ "SHA", "FOL" ]) {
+		for (const id of IDS) {
 			const f = files[id];
 			await setState(page, { selected: id });
 			await ready(page, id);
@@ -1150,9 +1262,44 @@ async function landChecks(browser, base) {
 			const who = `${f.name}, ${quality}`;
 			check(`Real land (${who}): the full lake drawn has the surveyed outline`, r.match > 0.9 && r.clear > 500 && r.wrong / r.clear < 0.01, `${(r.match * 100).toFixed(1)}% the same; away from the shoreline ${r.wrong} of ${r.clear} points differ`);
 			check(`Real land (${who}): the dam stands in its valley, ground meeting its ends and none over its crest`, r.ends.every((m) => m > -8 && m < 40) && r.gap < 0.02 && r.low < 0.1 && Math.abs(r.pad) < 3, `ends ${r.ends.map((m) => m.toFixed(1))} m from the crest, powerhouse ground ${r.pad.toFixed(1)} m off`);
-			check(`Real land (${who}): September 2014's low lake stands below full, with bare shore`, r.level < r.pool && r.km2 < f.areaKm2 * 0.75 && r.km2 > f.areaKm2 * 0.3, `${r.km2.toFixed(1)} of ${f.areaKm2} km2`);
+			check(`Real land (${who}): September 2014's low lake stands below full, with bare shore`, r.level < r.pool && r.km2 < f.areaKm2 * (id === "BER" ? 0.8 : 0.75) && r.km2 > f.areaKm2 * 0.3, `${r.km2.toFixed(1)} of ${f.areaKm2} km2`);
 			check(`Real land (${who}): trees of every kind stand on the ground, none in the lake or on the dam`, r.trees > 3000 && r.kinds >= 3 && r.inWater === 0 && r.onWall === 0 && r.slope < 3, `${r.trees} trees, ${r.kinds} kinds, ${r.inWater} in the lake, ${r.onWall} on the dam`);
 			check(`Real land (${who}): the detail card names the source and that the lake bottom is estimated`, /U\.?S\.? Geological Survey/.test(await page.locator(".detail-note").innerText()) && /estimated/.test(await page.locator(".detail-note").innerText()) && /true scale/i.test(await page.locator(".detail-note").innerText()));
+			const town = await debug(page, `(c) => {
+				const s = c.site();
+				const [ L, b, t ] = [ s.land, s.basin, s.towns ];
+				const m = new (Object.getPrototypeOf(s.group.matrix).constructor)();
+				let [ n, wet, dam, off, river ] = [ 0, 0, 0, 0, 0 ];
+				t.group.traverse((o) => {
+					if (!o.isInstancedMesh) return;
+					for (let i = 0; i < o.count; i++) {
+						o.getMatrixAt(i, m);
+						const [ x, y, z ] = [ m.elements[12], m.elements[13], m.elements[14] ];
+						const [ u, v ] = b.toLocal(x, z);
+						n++;
+						wet += L.inLake(x, z);
+						river += L.river(x, z)[0] < 0.5;
+						dam += Math.abs(v) < b.dam.halfWidth && u > -b.run * 0.6 && u < b.damU(v);
+						off = Math.max(off, Math.abs(y - s.groundY(x, z)) * 0.42 / 0.008);
+					}
+				});
+				// The road surface: never under the ground, never over the lake but on a bridge's deck.
+				const road = t.group.children[0].geometry.attributes.position;
+				let [ sunk, low ] = [ 0, 0 ];
+				for (let i = 0; i < road.count; i += 7) {
+					const [ x, y, z ] = [ road.getX(i), road.getY(i), road.getZ(i) ];
+					if (y < s.groundY(x, z) - 0.02) sunk++;
+					if (L.inLake(x, z) && s.groundY(x, z) < b.P - 0.06 && y < b.P - 0.06) low++;
+				}
+				return { n, wet, dam, river, off, sunk, low, points: road.count, roads: t.stats.roads, bridges: t.stats.bridges.length };
+			}`);
+			check(`Real land (${who}): roads and houses stand on the ground, no house in the lake, the river or the dam`, town.n > (quality === "high" ? 1000 : 500) && town.wet === 0 && town.river === 0 && town.dam === 0 && town.off < 12 && town.roads > (quality === "high" ? 300 : 40) && town.sunk === 0 && town.low === 0, JSON.stringify(town));
+			if (quality === "high") {
+				const card = await page.evaluate(() => ({ homes: document.querySelector(".js-homes").innerText, src: document.querySelector(".detail-homes-source").innerText, links: [ ...document.querySelectorAll(".detail-homes-source a") ].map((a) => a.hostname), af: (() => { const s = window.droughtViz.store.get(); return window.droughtViz.data.byId.get(s.selected).series[s.dateIndex]; })(), note: document.querySelector(".detail-note").innerText }));
+				const said = parseFloat(card.homes.match(/about ([\d.,]+)/)[1].replace(/,/g, "")) * (/million/.test(card.homes) ? 1e6 : 1);
+				check(`Homes line (${f.name}): two homes per acre-foot of this month's water, rounded; names the state's source and that most is shared`, Math.abs(said / (card.af * 2) - 1) < 0.2 && /if all of it went to homes/.test(card.homes) && card.links.length === 2 && card.links.every((h) => h === "cww.water.ca.gov") && /farms/.test(card.src) && /rivers/.test(card.src), `${card.homes} (${Math.round(card.af).toLocaleString("en-US")} AF)`);
+				check(`Real land (${f.name}): the card says the houses are marks, not real single houses, and names the Census Bureau`, /Census/.test(card.note) && /not real single houses/.test(card.note));
+			}
 			const spread = await page.evaluate(async () => {
 				const src = window.droughtViz.views["3d"].debug().sc.renderer.domElement;
 				await new Promise((q) => requestAnimationFrame(q));
@@ -1174,8 +1321,9 @@ async function landChecks(browser, base) {
 			check(`Real land (${who}): April 2017's water stands higher, below the crest`, up.level > r.level + 0.1 && up.level < up.crest, `${((up.level - r.level) * 0.42 / 0.008).toFixed(1)} m higher`);
 			await setState(page, { dateIndex: await monthIndex(page, "2014-09") });
 		}
-		check(`Real land (${quality}): each file is fetched once`, asked.length === new Set(asked).size && asked.length === 4, asked.join(", "));
+		check(`Real land (${quality}): each file is fetched once`, asked.length === new Set(asked).size && asked.length === IDS.length * 3, asked.join(", "));
 		if (quality === "high") {
+			await splitChecks(page, ready, debug);
 			// Zooming out by hand gives the state map back, zooming in again the land; so do Reset view and another dam.
 			await setState(page, { selected: "SHA" });
 			await ready(page, "SHA");
@@ -1197,11 +1345,11 @@ async function landChecks(browser, base) {
 			check("Real land: Reset view goes back to the whole state", home.d > 300 && home.v > 0.9, `distance ${home.d.toFixed(0)}`);
 			await setState(page, { selected: "FOL" });
 			await ready(page, "FOL");
-			await setState(page, { selected: "ORO" });
+			await setState(page, { selected: "PNF" });
 			await ready(page, null);
 			await page.waitForTimeout(1500);
-			const oro = await debug(page, "(c) => { const p = c.pose(); const b = c.basins.byId.get('ORO'); return Math.hypot(p.target[0] - b.damPoint[0], p.target[2] - b.damPoint[1]); }");
-			check("Real land: choosing another dam from it flies there on the state map", oro < 6, `${oro.toFixed(1)} units off`);
+			const other = await debug(page, "(c) => { const p = c.pose(); const b = c.basins.byId.get('PNF'); return Math.hypot(p.target[0] - b.damPoint[0], p.target[2] - b.damPoint[1]); }");
+			check("Real land: choosing another dam from it flies there on the state map", other < 6, `${other.toFixed(1)} units off`);
 		}
 		check(`Real land (${quality}): zero console errors`, errors.length === 0, errors.slice(0, 2).join(" | "));
 		await ctx.close();
@@ -1252,6 +1400,8 @@ async function main() {
 			await firstVisitChecks(browser, base);
 			return;
 		}
+		if (process.env.ONLY === "water") return await waterFromChecks(browser, base);
+		if (process.env.ONLY === "land") return await landChecks(browser, base);
 		if (process.env.ONLY === "zoom") {
 			await zoomChecks(page);
 			check("Zero console errors", errors.length === 0, errors.slice(0, 3).join(" | "));
@@ -1938,8 +2088,8 @@ async function main() {
 		check("A month change re-places the rivers without re-sampling the terrain, still on the ground", samples1 === samples0 && gap1 < 0.35, `${samples1 - samples0} ground samples over 3 month changes, max gap ${gap1} in Sep 2021`);
 		const bare = await debug3d(page, "(() => { let n = 0; c.sc.scene.traverse((o) => { const a = o.geometry?.attributes?.bare; if (a) for (let i = 0; i < a.count; i++) n += a.getX(i) > 0.5; }); return n; })()");
 		check("Exposed lake beds are marked bare, so the grass and fields shader skips them", bare > 1000, `${bare} lake-bed vertices`);
-		const ww = await debug3d(page, "(() => { const w = c.waterways(); const near = (name, id) => { const b = c.basins.byId.get(id); const e = w.ends[name][1]; return Math.hypot(e[0] - b.cx, e[1] - b.cz); }; return { ...w, cas: near('West Branch', 'CAS'), prr: near('East Branch', 'PRR'), ids: window.droughtViz.data.reservoirs.map((r) => r.id) }; })()");
-		check("Delta channels, California Aqueduct and Delta-Mendota Canal drawn; branches end at Castaic and Perris", ww.delta.includes("Old River") && [ "California Aqueduct", "West Branch", "East Branch", "Delta-Mendota Canal" ].every((n) => ww.canals.includes(n)) && ww.cas < 0.5 && ww.prr < 0.5, `${ww.delta.length} Delta channels, ${ww.canals.join(", ")}`);
+		const ww = await debug3d(page, "(() => { const w = c.waterways(); const near = (name, id) => { const b = c.basins.byId.get(id); const e = w.ends[name][1]; return Math.hypot(e[0] - b.cx, e[1] - b.cz); }; return { ...w, pym: near('West Branch', 'PYM'), tunnel: w.tunnels['Angeles Tunnel'].map((p, i, all) => (i === 0 ? c.basins.byId.get('PYM') : i === all.length - 1 ? c.basins.byId.get('CAS') : null)).map((b, i) => b && b.sOf(...b.toLocal(w.tunnels['Angeles Tunnel'][i][0], w.tunnels['Angeles Tunnel'][i][2]))).filter((v) => v !== null), prr: near('East Branch', 'PRR'), ids: window.droughtViz.data.reservoirs.map((r) => r.id) }; })()");
+		check("Delta channels, California Aqueduct and Delta-Mendota Canal drawn; branches end at Pyramid and Perris, and the underground tunnel runs on from shore to shore to Castaic", ww.delta.includes("Old River") && [ "California Aqueduct", "West Branch", "East Branch", "Delta-Mendota Canal" ].every((n) => ww.canals.includes(n)) && ww.pym < 0.5 && ww.prr < 0.5 && !ww.canals.includes("Angeles Tunnel") && ww.tunnel.length === 2 && ww.tunnel.every((s) => s > 0.98 && s < 1.25), `${ww.delta.length} Delta channels, ${ww.canals.join(", ")}; tunnel ends at ${ww.tunnel.map((s) => s.toFixed(2)).join(" and ")} of the lakes' outlines`);
 		check("San Luis Reservoir is not added (line only)", !ww.ids.some((id) => /^(SNL|SLF|LUS)$/.test(id)) && !(await page.evaluate(() => window.droughtViz.data.reservoirs.some((r) => /san luis/i.test(r.name)))));
 		const gentle = await debug3d(page, "Object.fromEntries([ 'DMV', 'PRR', 'ORO', 'PNF' ].map((id) => [ id, c.basins.byId.get(id).gentle ]))");
 		check("Open-country lakes sit in a gentle saucer; canyon lakes keep steep sides", gentle.DMV > 0.5 && gentle.PRR > 0.5 && gentle.ORO < 0.2 && gentle.PNF < 0.2, JSON.stringify(Object.fromEntries(Object.entries(gentle).map(([ k, v ]) => [ k, +v.toFixed(2) ]))));
@@ -2564,7 +2714,10 @@ async function main() {
 			await labelChecks(browser, base);
 			await thenNowChecks(browser, base);
 		}
-		if (want("land")) await landChecks(browser, base);
+		if (want("land")) {
+			await waterFromChecks(browser, base);
+			await landChecks(browser, base);
+		}
 		if (want("phone")) {
 		// ---------- iPhone 12 ----------
 		for (const scheme of [ "light", "dark" ]) {

@@ -1,4 +1,4 @@
-// The real land round one dam (Shasta, Folsom): the height grids and the lake's outline that
+// The real land round one dam (seven of them): the height grids and the lake's outline that
 // tools/land/build_land.py prepares from USGS surveys, read into one ground whose triangles fit each
 // other from the dam's foot out to the edge of the map.
 // Two frames: metres east and north of the dam (e, n) for the data, and the scene's x and z. One scale
@@ -6,7 +6,19 @@
 import { CLOSE_V } from "./basins.js";
 import { fbm } from "./world.js";
 
-export const REAL_LAND = [ "SHA", "FOL" ];
+export const REAL_LAND = [ "SHA", "FOL", "ORO", "CLE", "NML", "DNP", "BER" ];
+// Where a real dam differs from the state map's drawing of it (damTypes.js).
+//   upK: slope of the lake side, run over rise, read off the survey where it stood dry.
+//   under: the powerhouse lies inside the hill (Oroville's Hyatt plant), so none is drawn.
+//   spill "none": New Melones' spillway is an unlined channel over a kilometre away, part of the ground itself.
+//   glory: the round intake: [metres to the lake, metres along the crest], radius (Monticello's is 72 ft across).
+const REAL_SPEC = {
+	ORO: { upK: 3.1, under: true },
+	CLE: { upK: 2.5, bank: -1, glory: { at: [ 150, 170 ], r: 11 } },
+	NML: { upK: 2, spill: "none", bank: -1 },
+	DNP: { upK: 2.5, bank: 1 },
+	BER: { bank: 1, glory: { at: [ 128, -48 ], r: 11 } },
+};
 export const PER_KM = 8;
 export const UNIT = PER_KM / 1000;
 // Heights are kept as everywhere in the 3D view, to be drawn at the close view's vertical scale.
@@ -126,9 +138,12 @@ export async function createLand(land, b, quality) {
 	const bulge = land.bulge ?? b.dam.bulge;
 	const damU = (v) => bulge * hw * Math.max(0, 1 - (v / hw) ** 2);
 	const floorHalf = Math.min(0.5, hw * 0.27);
+	const spec = { ...b.spec, ...REAL_SPEC[land.id] };
 	const tall = (crest - riverY) * CLOSE_V;
-	const run = 0.8 * tall + 0.1;
-	const canyon = 5;
+	const run = land.run ? land.run * UNIT : 0.8 * tall + 0.1;
+	const canyon = land.run ? Math.max(5, run + 3.5) : 5;
+	// How far the dam's own lake side reaches under the water (a concrete wall's: hardly at all).
+	const upRun = spec.upK ? spec.upK * tall * 0.92 : 0.5;
 
 	// The river below the dam, as the survey shows it: [x, z, height of its water].
 	const course = land.course.map(([ e, n, m ]) => [ ...toXZ(e, n), m * UP ]);
@@ -144,10 +159,42 @@ export async function createLand(land, b, quality) {
 		return local[Math.min(local.length - 1, 8)][1];
 	};
 	const floorAt = () => riverY;
-	const bank = b.spec.bank ?? -1;
+	const bank = spec.bank ?? -1;
 	const pad = { d0: run + 0.06, d1: run + 1.15, w: 0.46, side: bank, y: riverY + 0.2 };
 	// (clear of the river where it bends toward the powerhouse's bank)
 	pad.v = (d) => bank * (Math.max(bank * midAt(d), bank * midAt(d + 0.3), bank * midAt(d + 0.6)) + floorHalf + 0.14 + pad.w / 2);
+
+	// The spillway's concrete line where the survey shows one, from its gates down: [u, v, height of its floor].
+	let spill = null;
+	if (land.chute) {
+		const local3 = (p) => p.map(([ e, n, m ]) => [ ...toLocal(...toXZ(e, n)), m * UP ]);
+		const raw = local3(land.chute.pts);
+		const pts = [];
+		for (let i = 1; i < raw.length; i++) {
+			const [ p, q ] = [ raw[i - 1], raw[i] ];
+			const k = Math.max(1, Math.round(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.25));
+			for (let j = i > 1 ? 1 : 0; j <= k; j++) pts.push(p.map((a, m) => a + (q[m] - a) * j / k));
+		}
+		for (let k = 0; k < 6; k++) for (let i = 1; i < pts.length - 1; i++) pts[i][2] = (pts[i - 1][2] + 2 * pts[i][2] + pts[i + 1][2]) / 4;
+		spill = { pts, head: 0, side: Math.sign(raw[0][1]), width: land.chute.half * UNIT, tail: land.chute.tail ? local3(land.chute.tail) : null };
+	}
+	// The ground under and beside the chute: just below its floor, its sides cut back.
+	const cutChute = (x, z, h, wide = 0) => {
+		if (!spill) return h;
+		const [ u, v ] = toLocal(x, z);
+		let [ best, y ] = [ 9, 0 ];
+		const { pts, width } = spill;
+		for (let i = 1; i < pts.length; i++) {
+			const [ p, q ] = [ pts[i - 1], pts[i] ];
+			const [ du, dv ] = [ q[0] - p[0], q[1] - p[1] ];
+			const t = Math.min(1, Math.max(0, ((u - p[0]) * du + (v - p[1]) * dv) / (du * du + dv * dv || 1)));
+			const d = Math.hypot(u - p[0] - du * t, v - p[1] - dv * t);
+			if (d < best) [ best, y ] = [ d, p[2] + (q[2] - p[2]) * t ];
+		}
+		const out = Math.max(0, best - width - 0.05 - wide);
+		if (out > 0.8) return h;
+		return Math.min(Math.max(h, y - 0.12 - out * 4), y - 0.05 + out * 3);
+	};
 
 	// Distance to the river's middle, and its water's height there.
 	const CELL = 2;
@@ -183,14 +230,15 @@ export async function createLand(land, b, quality) {
 		const [ u, v ] = toLocal(x, z);
 		const d = -u;
 		const av = Math.abs(v);
-		if (av < hw + 2.4 && u < hw * bulge + 2 && d < run + 3) {
+		if (av < hw + 2.4 && u < hw * bulge + upRun + 1.5 && d < run + 3) {
 			const vc = Math.abs(v - midAt(Math.max(0, d)));
 			const open = hw + 0.16 * Math.max(0, d) + (v - midAt(Math.max(0, d)) > 0 ? -1 : 1) * midAt(Math.max(0, d));
 			const t = Math.max(0, (vc - floorHalf) / Math.max(0.2, open - floorHalf));
 			const rib = (fbm(u * 1.5 + 40, v * 1.5 + 40, 4) - 0.47) * 0.5 * smooth(0, 0.5, t);
 			const valley = riverY - 0.06 + (crest - riverY) * Math.pow(t, 0.92) * (1 + 0.35 * Math.max(0, t - 1)) + rib * smooth(0.2, 1.2, Math.abs(d - run / 2));
 			// (all of it under the dam, easing out past its foot and a little way into the lake)
-			const k = (1 - smooth(damU(v) + 0.5, damU(v) + 1.7, u)) * (1 - smooth(run + 0.6, run + 2.6, d)) * (1 - smooth(hw - 0.02, hw + 0.25, av));
+			// (a thin arch is no bank: only the wall itself is taken out of the ground)
+			const k = (land.thin ? 1 - smooth(0.1, 0.4, u - damU(v)) : 1 - smooth(damU(v) + upRun, damU(v) + upRun + 1.2, u)) * (land.thin ? smooth(-run - 0.45, -run - 0.12, u - damU(v)) : 1 - smooth(run + 0.6, run + 2.6, d)) * (1 - smooth(hw - 0.02, hw + 0.25, av));
 			if (valley < h) h += (valley - h) * k;
 			// The hillside the crest runs into, just behind and beside its ends.
 			const end = crest - 0.03 - Math.max(0, Math.abs(u) - 0.16) * 2 - Math.max(0, av - hw - 0.5) * 1.6;
@@ -204,15 +252,16 @@ export async function createLand(land, b, quality) {
 				if (rd > 0.8) h = Math.min(Math.max(h, pad.y - e * 3), pad.y + e * 3.4);
 			}
 		}
-		return h;
+		return cutChute(x, z, h);
 	}
 
 	// Heights in scene units from here on; every grid's edge lies on the next coarser grid's lines.
 	const grids = land.grids;
 	for (const g of grids) for (let i = 0; i < g.h.length; i++) g.h[i] *= UP;
 	const [ g0, g1, g2 ] = grids;
-	const span = 720;
-	const step = high ? 5 : 7.5;
+	// (Oroville is two kilometres of dam and spillway: a wider square in the same number of triangles)
+	const span = land.span ?? 720;
+	const step = (high ? 5 : 7.5) * span / 720;
 	const n = Math.round(2 * span / step) + 1;
 	const core = { step, cols: n, rows: n, west: -span, north: span, h: new Float32Array(n * n) };
 	await inTurns(n, (r) => {
@@ -231,6 +280,7 @@ export async function createLand(land, b, quality) {
 				const [ x, z ] = toXZ(g.west + c * g.step, g.north - r * g.step);
 				const [ rd, ry ] = river(x, z);
 				if (rd < 2 && toLocal(x, z)[0] < -run - 1) g.h[r * g.cols + c] = Math.min(g.h[r * g.cols + c], ry + Math.max(0, rd - 0.84 - g.step * UNIT * 0.5) * 2.6);
+				if (spill && g === g0) g.h[r * g.cols + c] = cutChute(x, z, g.h[r * g.cols + c], g.step * UNIT * 0.7);
 			}
 		});
 	}
@@ -287,8 +337,8 @@ export async function createLand(land, b, quality) {
 
 	const levels = land.levels;
 	const basin = {
-		r: b.r, spec: b.spec, cx: ox + eu[0] * 6, cz: oz + eu[1] * 6, eu, ev, Lu: 16, Lv: 9, D: (land.pool - levels[0][0]) * UP, P, u0: 0, reach: 900,
-		toLocal, toWorld, run, pad, floorAt, floorHalf, midAt, canyon, damU, spill: null, damPoint: [ ox, oz ],
+		r: b.r, spec, cx: ox + eu[0] * 6, cz: oz + eu[1] * 6, eu, ev, Lu: 16, Lv: 9, D: (land.pool - levels[0][0]) * UP, P, u0: 0, reach: 900,
+		toLocal, toWorld, run, pad, floorAt, floorHalf, midAt, canyon, damU, spill, weirs: (land.weirs ?? []).map((w) => ({ top: w.top * UP, pts: w.pts.map(([ e, n ]) => toLocal(...toXZ(e, n))) })), damPoint: [ ox, oz ],
 		sOf: (u, v) => (inLake(...toWorld(u, v)) ? 0.5 : 1.5),
 		levelFor: (share) => (share === null ? levels[0][0] - 20 : levelOf(levels, share)) * UP,
 		minFloor: levels[0][0] * UP,
@@ -299,8 +349,18 @@ export async function createLand(land, b, quality) {
 		const wall = u < damU(v) && u > -run && Math.abs(v) < hw;
 		return { h: groundY(x, z), zone: wall ? "shore" : inLake(x, z) ? "bowl" : "outside", basinId: b.r.id, bare: 0, w: 1 };
 	};
+	const onChute = (x, z) => {
+		if (!spill) return false;
+		const [ u, v ] = toLocal(x, z);
+		return spill.pts.some((p) => Math.hypot(u - p[0], v - p[1]) < spill.width + 0.35) || basin.weirs.some((w) => w.pts.some((p, i) => {
+			const q = w.pts[i + 1];
+			if (!q) return false;
+			const t = Math.min(1, Math.max(0, ((u - p[0]) * (q[0] - p[0]) + (v - p[1]) * (q[1] - p[1])) / ((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2)));
+			return Math.hypot(u - p[0] - (q[0] - p[0]) * t, v - p[1] - (q[1] - p[1]) * t) < 0.4;
+		}));
+	};
 	return {
-		meta: land, all, box, basin, course, river, toXZ, toEN, groundY, inLake, surfaceAt,
+		onChute, meta: land, all, box, basin, course, river, toXZ, toEN, groundY, inLake, surfaceAt,
 		basins: { basins: [ basin ], byId: new Map([ [ b.r.id, basin ] ]), surfaceAt },
 	};
 }

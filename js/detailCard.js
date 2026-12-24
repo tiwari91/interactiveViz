@@ -7,9 +7,9 @@ import { createDamScene } from "./damScene.js";
 import { exportReservoirCSV } from "./research.js";
 
 const d3 = window.d3;
-// The two dams that 3D shows on surveyed land.
+// The dams that 3D shows on surveyed land, and the level (metres) below which the lake bottom is estimated.
 const landNote = (m) => `In 3D: land and lake outline from the U.S. Geological Survey (3DEP, NHD), at true scale with no vertical exaggeration. The lake bottom below ${m} m is estimated; trees are placed by rule.`;
-const LAND_NOTE = { SHA: landNote(312), FOL: landNote(121) };
+const LAND_NOTE = { SHA: landNote(312), FOL: landNote(121), ORO: landNote(205), CLE: landNote(714), NML: landNote(281), DNP: landNote(235), BER: landNote(131) };
 
 export function createDetailCard(stage, data, store, sound) {
 	const el = document.createElement("section");

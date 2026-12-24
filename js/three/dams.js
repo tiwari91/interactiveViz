@@ -237,7 +237,7 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 			}
 			return rows;
 		}
-		const upK = type === "rockfill" ? 1.6 : 2.5;
+		const upK = spec.upK ?? (type === "rockfill" ? 1.6 : 2.5);
 		const N = high ? 5 : 2;
 		for (let k = 0; k < N; k++) {
 			const drop = deep * (1 - k / N);
@@ -428,7 +428,7 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 	const phV = pad.v(phD) - pad.side * (pad.w / 2 - ph0.wid / 2 - 0.02);
 	const phY = pad.y;
 	const phTop = phY + ph0.h * UP;
-	{
+	if (!spec.under) {
 		const { len, wid } = ph0;
 		const L = [ 1, 0 ];
 		// Substructure down into the river, with the dark mouths of the draft tubes.
@@ -531,7 +531,9 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 			const a = rows[rows.length - 1];
 			const d1 = u0 - a.u + 0.45;
 			const vr = bs.midAt(d1);
-			for (let k = 1; k <= 4; k++) {
+			// (on the surveyed land the water may run on down a gully of its own)
+			for (const [ u, v, y ] of S.tail ?? []) chute.push([ ...at(u, v, y) ]);
+			for (let k = 1; k <= (S.tail ? 0 : 4); k++) {
 				const t = k / 4;
 				const [ x, z ] = bs.toWorld(lerp(a.u, u0 - d1, t), lerp(a.v, vr, t));
 				chute.push([ x, lerp(a.y, bs.floorAt(d1) + 0.13, t * t) + 0.05, z ]);
@@ -548,10 +550,11 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 		spillBottom = chute[rows.length - 1];
 	} else if (spec.spill === "glory") {
 		// Morning glory: a round concrete lip at the full-lake level, a shaft, and a portal at the foot.
-		const gr = Math.max(0.13, Math.min(0.2, 0.09 * hw));
-		const side = -pad.side;
-		const gu = muAxis + (concrete ? 0.55 : 1.1) + gr;
-		const gv = side * hw * 0.34;
+		const real = spec.glory;
+		const gr = real ? real.r * 0.008 : Math.max(0.13, Math.min(0.2, 0.09 * hw));
+		const side = real ? Math.sign(real.at[1]) : -pad.side;
+		const gu = real ? u0 + real.at[0] * 0.008 : muAxis + (concrete ? 0.55 : 1.1) + gr;
+		const gv = real ? real.at[1] * 0.008 : side * hw * 0.34;
 		const n = high ? 28 : 14;
 		const rings = [ [ gr * 1.02, -0.16 ], [ gr * 1.12, -0.03 ], [ gr * 1.06, 0.004 ], [ gr * 0.9, -0.004 ], [ gr * 0.68, -0.06 ], [ gr * 0.55, -0.16 ], [ gr * 0.5, -0.4 ] ];
 		const P = (k, a) => at(gu + Math.cos(a) * rings[k][0], gv + Math.sin(a) * rings[k][0], bs.P + rings[k][1] * UP);
@@ -574,13 +577,28 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 		spillTop = at(u0 - pd, pv - side * 0.06, py + 0.12);
 		spillBottom = at(u0 - pd - 0.18, bs.midAt(pd) + side * 0.2, bs.floorAt(pd) + 0.14);
 		spots.push({ id: r.id, kind: "spill", shape: "jet", a: spillTop, b: spillBottom, width: 0.2 });
-	} else {
+	} else if (overflow) {
 		// White water over the wall itself, bay by bay, following the overflow's own curve.
 		const at0 = stations.findIndex((s) => s > -sw && s < sw);
 		const inner = stations.map((s, i) => i).filter((i) => Math.abs(stations[i]) < sw && i >= at0);
 		const lip = cols[inner[0]].findIndex((c) => c.y === sill);
 		spots.push({ id: r.id, kind: "spill", shape: "sheet", gates: spec.gates, cols: inner.map((i) => ({ s: stations[i] / sw, rows: cols[i].slice(lip) })) });
 		spillTop = at(axisU(0) - tc, 0, sill);
+	}
+
+	// Long low overflow walls beside the dam, where the survey shows them (Oroville's emergency spillway, Don
+	// Pedro's ungated one): a concrete lip with a sloping face, footed in the ground.
+	for (const w of bs.weirs ?? []) {
+		for (let i = 1; i < w.pts.length; i++) {
+			const [ a, b ] = [ w.pts[i - 1], w.pts[i] ];
+			const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+			const n = Math.max(1, Math.round(l / 0.4));
+			for (let k = 0; k < n; k++) {
+				const [ u, v ] = [ lerp(a[0], b[0], (k + 0.5) / n), lerp(a[1], b[1], (k + 0.5) / n) ];
+				const dir = [ (b[0] - a[0]) / l, (b[1] - a[1]) / l ];
+				box(u, v, w.top - 0.35, dir, l / n + 0.002, 0.05, 0.35 * CLOSE_V, C.concrete, C.pale, 0, 0);
+			}
+		}
 	}
 
 	// ---- Intake tower in the lake with its footbridge (embankments), or on the wall's lake face. ----
@@ -757,7 +775,7 @@ function buildDam({ B, C, bs, basins, surface, quality, spots }) {
 			}
 		}
 		// Yard behind the powerhouse: transformers in a row, take-off frames and a fence.
-		{
+		if (!spec.under) {
 			const yv = phV + pad.side * (ph0.wid / 2 + 0.13);
 			for (let k = 0; k < units; k++) {
 				const u = phU - ph0.len / 2 + (k + 0.5) * ph0.len / units * 0.9 + 0.02;

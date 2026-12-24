@@ -1,4 +1,4 @@
-// The real country round Shasta and Folsom, shown when one of them is opened: surveyed hills and lake
+// The real country round a dam with surveyed land, shown when it is opened: surveyed hills and lake
 // bed (siteLand.js), the dam's own model standing in its valley, the lake at this month's level inside
 // its real outline, the river below and trees (siteTrees.js). Everything is drawn at one true scale,
 // heights included; the state's map (with its enlarged dams and lakes) is put away meanwhile (view3d.js).
@@ -41,11 +41,11 @@ function noise(x, y) {
 // Stretched from the table's narrow middle to about 0..1.
 const patches = (x, y) => smooth(0.3, 0.64, noise(x, y));
 
-// How each place is grown: Shasta stands in the wetter north, in pine and oak woods with much brush and
+// How each place is grown (far: the heights over which distant woods set in). Shasta stands in the wetter north, in pine and oak woods with much brush and
 // red soil; Folsom at the edge of the valley, in open oak grassland.
 const PLACE = {
 	SHA: {
-		bank: [ 0xa9785a, 0x94684c, 0x6b5241 ], soil: 0x93775a,
+		bank: [ 0xa9785a, 0x94684c, 0x6b5241 ], soil: 0x93775a, far: [ 220, 520 ],
 		cover: ({ m, north, steep, gully, a, b }) => {
 			const base = 0.5 + 0.3 * north + 0.25 * gully + 0.2 * smooth(330, 700, m) - 0.35 * smooth(0.62, 0.95, steep);
 			// (the flat country to the south-east is oak grassland)
@@ -58,12 +58,50 @@ const PLACE = {
 		},
 	},
 	FOL: {
-		bank: [ 0xb09a7c, 0x9c8769, 0x6e6250 ], soil: 0xa08c66,
+		bank: [ 0xb09a7c, 0x9c8769, 0x6e6250 ], soil: 0xa08c66, far: [ 380, 900 ],
 		cover: ({ m, north, steep, gully, a, b }) => {
 			const base = 0.1 + 0.3 * north * smooth(0.06, 0.25, steep) + 0.5 * gully + 0.3 * smooth(0.12, 0.4, steep) + 0.3 * smooth(220, 420, m);
 			return base * smooth(0.2, 0.62, a * 0.55 + b * 0.45 + 0.3 * gully + 0.1 * north);
 		},
 		share: ({ m, north, steep, a }) => [ 0.3 * smooth(330, 560, m + 120 * north), 0.12 + 0.2 * smooth(0.12, 0.4, steep), 0.75, 0.12 + 0.4 * smooth(0.2, 0.5, steep) * a ],
+	},
+	ORO: {
+		bank: [ 0xb9784e, 0xa06542, 0x75523f ], soil: 0x9a7d58, far: [ 260, 620 ],
+		cover: ({ m, north, steep, gully, a, b }) => {
+			const base = 0.3 + 0.3 * north * smooth(0.06, 0.25, steep) + 0.35 * gully + 0.25 * smooth(200, 480, m);
+			const plain = (1 - smooth(70, 170, m)) * (1 - smooth(0.05, 0.16, steep));
+			return base * (1 - 0.75 * plain) * smooth(0.18, 0.58, a * 0.6 + b * 0.4 + 0.25 * gully + 0.16 * north);
+		},
+		share: ({ m, north, steep, a }) => {
+			const high = smooth(330, 720, m + 160 * north);
+			return [ 0.06 + 0.8 * high, (0.4 - 0.15 * north) * (1 - 0.7 * high), 0.55 * (1 - 0.55 * high), (0.2 + 0.45 * smooth(0.3, 0.7, steep) * a) * (1 - 0.6 * high) ];
+		},
+	},
+	// Trinity: high, wet mountains, dense fir and pine woods.
+	CLE: {
+		bank: [ 0xa48a6c, 0x8f745a, 0x66564a ], soil: 0x857257, far: [ 500, 800 ],
+		cover: ({ m, north, steep, gully, a, b }) => (0.72 + 0.2 * north + 0.15 * gully - 0.4 * smooth(0.75, 1.1, steep)) * (1 - smooth(1900, 2300, m)) * smooth(0.02, 0.4, a * 0.6 + b * 0.4 + 0.2 * north + 0.1),
+		share: ({ north, steep, a }) => [ 0.95, 0.06, 0.12 + 0.12 * (1 - north), 0.1 + 0.3 * smooth(0.45, 0.8, steep) * a ],
+	},
+	// New Melones and Don Pedro: dry Sierra foothills, blue oak and grey pine over grass, brush on steep ground.
+	NML: {
+		bank: [ 0xad9474, 0x967c5f, 0x6a5b4c ], soil: 0xa18a63, far: [ 330, 760 ],
+		cover: ({ m, north, steep, gully, a, b }) => (0.22 + 0.34 * north * smooth(0.06, 0.25, steep) + 0.4 * gully + 0.24 * smooth(0.15, 0.45, steep) + 0.3 * smooth(300, 620, m)) * smooth(0.2, 0.6, a * 0.55 + b * 0.45 + 0.25 * gully + 0.12 * north),
+		share: ({ m, north, steep, a }) => [ 0.6 * smooth(520, 850, m + 120 * north), 0.3 + 0.15 * smooth(0.15, 0.4, steep), 0.6, 0.15 + 0.7 * smooth(0.22, 0.5, steep) * a ],
+	},
+	DNP: {
+		bank: [ 0xae916c, 0x97795a, 0x695747 ], soil: 0xa68e63, far: [ 360, 800 ],
+		cover: ({ m, north, steep, gully, a, b }) => (0.12 + 0.32 * north * smooth(0.06, 0.25, steep) + 0.42 * gully + 0.24 * smooth(0.15, 0.45, steep) + 0.3 * smooth(280, 560, m)) * smooth(0.2, 0.62, a * 0.55 + b * 0.45 + 0.3 * gully + 0.12 * north),
+		share: ({ m, north, steep, a }) => [ 0.4 * smooth(560, 850, m + 120 * north), 0.22 + 0.2 * smooth(0.12, 0.4, steep), 0.68, 0.12 + 0.6 * smooth(0.2, 0.5, steep) * a ],
+	},
+	// Berryessa: inner Coast Range, oak on the shaded slopes, chaparral on the sunny ones, grass in the valley.
+	BER: {
+		bank: [ 0xb4a182, 0x9c8a6c, 0x716655 ], soil: 0x9f8c65, far: [ 260, 620 ],
+		cover: ({ m, north, steep, gully, a, b }) => {
+			const flat = 1 - smooth(0.05, 0.18, steep);
+			return (0.5 + 0.35 * north + 0.25 * gully - 0.2 * smooth(0.8, 1.2, steep)) * (1 - 0.82 * flat * (1 - smooth(200, 400, m))) * smooth(0.12, 0.52, a * 0.6 + b * 0.4 + 0.24 * north + 0.15 * gully);
+		},
+		share: ({ north, steep, a }) => [ 0.02, 0.2, 0.25 + 0.65 * north, 0.25 + 0.95 * (1 - north) * smooth(0.12, 0.4, steep) + 0.2 * a ],
 	},
 };
 
@@ -113,7 +151,7 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 		const m = y / UP;
 		if (m < pool + 3 && (inLake(x, z) || (m > pool - 30 && inLake(x + 0.2, z) | inLake(x - 0.2, z) | inLake(x, z + 0.2) | inLake(x, z - 0.2)))) return none;
 		const [ rd ] = land.river(x, z);
-		if (rd < 0.74 || wallNear(x, z, 0.2) || pondAt(x, z)) return none;
+		if (rd < 0.74 || wallNear(x, z, 0.2) || pondAt(x, z) || land.onChute(x, z)) return none;
 		const { at, cover } = growth(x, z, y);
 		// Willows, cottonwoods and oaks crowd the banks of the river.
 		const bank = 1 - smooth(0.74, 1.5, rd);
@@ -133,7 +171,7 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 		shadeTerrain(P, Math.max(160, m), 0.95, lon, 38, noise(x * 0.011, z * 0.011), 1, a, b);
 		a.lerp(soil, 0.2).lerp(brushC, 0.18);
 		b.lerp(soil, 0.2).lerp(brushC, 0.18);
-		const wooded = smooth(id === "SHA" ? 220 : 380, id === "SHA" ? 520 : 900, m) * (0.4 + 0.4 * patches(x * 0.013, z * 0.013)) * (1 - smooth(2000, 2500, m));
+		const wooded = smooth(...place.far, m) * (0.4 + 0.4 * patches(x * 0.013, z * 0.013)) * (1 - smooth(2000, 2500, m));
 		a.lerp(canopyWet, wooded);
 		b.lerp(canopyDry, wooded);
 		const white = smooth(2500, 2900, m);

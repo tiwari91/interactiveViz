@@ -14,14 +14,12 @@ const LAND_NOTE = { SHA: landNote(312), FOL: landNote(121), ORO: landNote(205), 
 
 // What the stored water would mean for homes. The California Department of Water Resources (California Water
 // Watch) says that one acre-foot serves two families of four for a year; the state's other agencies say one to
-// two homes, so the answer is kept to round numbers.
+// two homes, so the answer is kept to two digits.
 const HOMES_PER_AF = 2;
-const ROUND = [ 1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10 ];
 export function homesText(af) {
 	const homes = af * HOMES_PER_AF;
 	if (!(homes >= 1000)) return null;
-	const ten = 10 ** Math.floor(Math.log10(homes));
-	const n = ROUND.reduce((a, b) => (Math.abs(b * ten - homes) < Math.abs(a * ten - homes) ? b : a)) * ten;
+	const n = +homes.toPrecision(2);
 	return n >= 1e6 ? `${+(n / 1e6).toFixed(1)} million` : d3.format(",.0f")(n);
 }
 const HOMES_SOURCE = `Two families of four per acre-foot (<a href="https://cww.water.ca.gov/yearly-summary" target="_blank" rel="noopener">California DWR</a>). In fact it is shared: statewide farms use about 42%, rivers and nature 47%, cities 11% (<a href="https://cww.water.ca.gov/water-use" target="_blank" rel="noopener">DWR</a>).`;

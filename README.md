@@ -120,7 +120,7 @@ Code: `js/three/site.js` (the scene), `js/three/siteLand.js` (heights and the da
 ### Homes, and where the water comes from
 
 - The card's homes line uses "One acre-foot of water is enough to serve two families of four for a year"
-  ([California DWR](https://cww.water.ca.gov/yearly-summary)), rounded to simple numbers. Other state pages say one to two
+  ([California DWR](https://cww.water.ca.gov/yearly-summary)), rounded to two digits. Other state pages say one to two
   homes. The shares (farms 42%, rivers and nature 47%, cities 11%) are [DWR's statewide averages](https://cww.water.ca.gov/water-use).
 - "Water comes from" (`js/waterFrom.js`, sources in its comments): the river each dam stands on as the National Inventory of
   Dams names it, and the State Water Project, Bureau of Reclamation and Metropolitan Water District for lakes filled by

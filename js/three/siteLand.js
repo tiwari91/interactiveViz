@@ -29,7 +29,7 @@ const smooth = (a, b, x) => {
 	return t * t * (3 - 2 * t);
 };
 
-async function unzip(buf) {
+export async function unzip(buf) {
 	const b = new Uint8Array(buf);
 	// (some servers unpack .gz files on the way)
 	if (b[0] !== 0x1f || b[1] !== 0x8b) return b;

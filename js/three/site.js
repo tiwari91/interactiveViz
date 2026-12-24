@@ -7,6 +7,7 @@ import { createDams } from "./dams.js";
 import { createReflection } from "./lakeReflection.js";
 import { createOutflow } from "./outflow.js";
 import { createLand, fetchLand, inTurns, PER_KM, UNIT, UP } from "./siteLand.js";
+import { createTowns, fetchTowns, planTowns } from "./siteTowns.js";
 import { createSiteTrees } from "./siteTrees.js";
 import { material, palette, shadeTerrain } from "./terrain.js";
 import { makeMaterial } from "./water.js";
@@ -107,7 +108,7 @@ const PLACE = {
 
 export async function createSite({ THREE, renderer, scene, lights, id, stateBasin, world, quality, shared, waterTex, photo, detail, progress = () => {} }) {
 	const high = quality === "high";
-	const data = await fetchLand(id);
+	const [ data, townFile ] = await Promise.all([ fetchLand(id), fetchTowns(id) ]);
 	const land = await createLand(data, stateBasin, quality);
 	const { all, basin, basins, groundY, inLake, toXZ, toEN } = land;
 	const place = PLACE[id];
@@ -130,6 +131,8 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 		const [ e, n ] = toEN(x, z);
 		return data.ponds.some((p) => e > p.box[0] - 100 && e < p.box[2] + 100 && n > p.box[1] - 100 && n < p.box[3] + 100 && groundY(x, z) < (p.level + 0.6) * UP);
 	};
+	const taken = (x, z) => wallNear(x, z, 0) || land.onChute(x, z);
+	const plan = townFile && planTowns(land, townFile, { taken, pondAt });
 	// Slope (rise over run), how much it faces away from the sun (0..1) and how much of a gully it is.
 	function lie(x, z, y, r = 0.32) {
 		const [ w, e, s, n ] = [ groundY(x - r, z), groundY(x + r, z), groundY(x, z + r), groundY(x, z - r) ];
@@ -143,15 +146,18 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 	function growth(x, z, y) {
 		const m = y / UP;
 		const l = lie(x, z, y);
-		const at = { ...l, m, a: patches(x * 0.021, z * 0.021), b: patches(x * 0.083 + 0.3, z * 0.083) };
-		return { at, cover: Math.max(0, Math.min(0.96, place.cover(at))) };
+		const town = plan ? plan.built(x, z) : 0;
+		const at = { ...l, m, town, a: patches(x * 0.021, z * 0.021), b: patches(x * 0.083 + 0.3, z * 0.083) };
+		// (gardens and street trees stand between the houses, whatever the country round them)
+		const cover = Math.max(0, Math.min(0.96, place.cover(at)));
+		return { at, cover: cover + (Math.min(cover, 0.3) * 0.5 + 0.16 - cover) * Math.min(1, town * 1.6) };
 	}
 	const none = { cover: 0, share: [ 0, 0, 1, 0 ] };
 	const wood = (x, z, y) => {
 		const m = y / UP;
 		if (m < pool + 3 && (inLake(x, z) || (m > pool - 30 && inLake(x + 0.2, z) | inLake(x - 0.2, z) | inLake(x, z + 0.2) | inLake(x, z - 0.2)))) return none;
 		const [ rd ] = land.river(x, z);
-		if (rd < 0.74 || wallNear(x, z, 0.2) || pondAt(x, z) || land.onChute(x, z)) return none;
+		if (rd < 0.74 || wallNear(x, z, 0.2) || pondAt(x, z) || land.onChute(x, z) || plan?.usedAt(x, z)) return none;
 		const { at, cover } = growth(x, z, y);
 		// Willows, cottonwoods and oaks crowd the banks of the river.
 		const bank = 1 - smooth(0.74, 1.5, rd);
@@ -165,6 +171,7 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 	const banks = place.bank.map(colour);
 	const [ soil, canopyWet, canopyDry, brushC ] = [ colour(place.soil), colour(0x33432a), colour(0x3a452c), colour(0x5f6340) ];
 	const snowC = colour(0xf1f3f5);
+	const townC = colour(0x857f74);
 	const [ a, b, bank ] = [ new THREE.Color(), new THREE.Color(), new THREE.Color() ];
 	// Ground seen from far off, where nothing finer is known: into a (wet) and b (dry).
 	function afar(x, z, m, lon) {
@@ -200,6 +207,11 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 		const wooded = smooth(0.12, 0.75, g.cover) * 0.86;
 		a.lerp(canopyWet, wooded);
 		b.lerp(canopyDry, wooded);
+		// Yards, paving and roofs, as one tone.
+		if (g.at.town > 0.02 && !lake) {
+			a.lerp(townC, g.at.town * 0.55);
+			b.lerp(townC, g.at.town * 0.55);
+		}
 		const white = smooth(2500, 2900, m + 300 * (nz - 0.5));
 		a.lerp(snowC, white);
 		b.lerp(snowC, white * 0.8);
@@ -443,25 +455,41 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 	const info = dams.info.get(id);
 	const toe = [ info.toePoint[0], info.toePoint[2] ];
 	const down = land.course.filter(([ x, z ]) => basin.toLocal(x, z)[0] < basin.toLocal(...toe)[0] - 0.5).map(([ x, z ]) => [ x, z ]);
-	// Where the river reaches the lake below (Lake Natoma), that lake's own water takes over.
+	// Where the river reaches the lake below (Lake Natoma), that lake's own water takes over; past it the river runs on.
 	const mouth = down.findIndex(([ x, z ]) => pondAt(x, z));
-	if (mouth > 4) down.length = mouth + 1;
+	const on = [];
+	if (mouth > 4) {
+		let run = [];
+		for (const p of down.slice(mouth + 1)) {
+			if (!pondAt(...p)) run.push(p);
+			else if (run.length) {
+				on.push(run);
+				run = [];
+			}
+		}
+		on.push(run);
+		down.length = mouth + 1;
+	}
 	const arms = data.arms.map((d) => lines(Array.from({ length: d.length / 2 }, (_, i) => [ d[i * 2], d[i * 2 + 1] ])));
-	const outflow = createOutflow(THREE, basins, dams, near, shared, quality, { textures: waterTex, drawnGround: groundY, given: { out: [ toe, ...down ], in: arms } });
+	const outflow = createOutflow(THREE, basins, dams, near, shared, quality, { textures: waterTex, drawnGround: groundY, given: { out: [ toe, ...down ], in: arms, on: on.filter((r) => r.length > 8) } });
 	group.add(dams.mesh, dams.foam.mesh, outflow.group);
 
 	// ---- Trees. ----
 	const trees = createSiteTrees(THREE, renderer, land, wood, { quality, perMetre: UNIT, squash: CLOSE_V });
 	group.add(trees.group);
 
+	// ---- Roads and towns. ----
+	const towns = plan && createTowns(THREE, land, plan, { quality, taken, pondAt });
+	if (towns) group.add(towns.group);
+
 	group.scale.y = CLOSE_V;
 	group.visible = false;
 	const reflection = high ? createReflection(THREE, renderer, scene, uRefl, { objects: [ ...meshes.near, ...meshes.far, dams.mesh ], lights }) : null;
-	const layers = { terrain: [ ground ], reservoirs: [ waters ], rivers: [ outflow.group ], forest: [ trees.group ], dams: [ dams.mesh, dams.foam.mesh ] };
+	const layers = { terrain: towns ? [ ground, towns.group ] : [ ground ], reservoirs: [ waters ], rivers: [ outflow.group ], forest: [ trees.group ], dams: [ dams.mesh, dams.foam.mesh ] };
 	const state = { level: basin.P, share: 1 };
 
 	return {
-		id, group, land, basin, basins, dams, outflow, trees, water, uniforms, data, state,
+		id, group, towns, land, basin, basins, dams, outflow, trees, water, uniforms, data, state,
 		perKm: PER_KM,
 		scale: CLOSE_V,
 		groundY,
@@ -489,6 +517,7 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 		setSky(preset, night) {
 			uniforms.uNight.value = night;
 			outflow.setNight(night);
+			towns?.setNight(night);
 			dams.foam.uniforms.uNight.value = night;
 			for (const m of [ water.material, ...pondMats ]) {
 				m.uniforms.uDeep.value.set(preset.deep);
@@ -504,11 +533,13 @@ export async function createSite({ THREE, renderer, scene, lights, id, stateBasi
 		reflect: (camera, dist, key) => reflection?.update(camera, dist === null ? null : { row: 0, y: state.level * CLOSE_V, dist }, key),
 		update(camera, target, sunDir, ms) {
 			dams.update(camera);
+			towns?.update(camera);
 			return trees.update(camera, target, sunDir, ms);
 		},
 		dispose() {
 			reflection?.dispose();
 			trees.dispose();
+			towns?.dispose();
 			group.traverse((o) => o.geometry?.dispose());
 			group.parent?.remove(group);
 		},

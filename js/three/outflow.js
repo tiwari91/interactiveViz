@@ -967,6 +967,11 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			const seq = smoothCourse(line.map(([ x, z ]) => [ x, ground(x, z), z ]), ground, { radius: SMOOTH });
 			strips.push({ ...stripGeometry(seq, out, { dam: di, kind: KIND.INFLOW, weight: 0 }), kind: KIND.INFLOW, dam: di, centre: seq, shape: () => 0.8, sample: drawn });
 		}
+		// The same river again below a lake that lies on its way.
+		for (const line of given?.on ?? []) {
+			const seq = smoothCourse(line.map(([ x, z ]) => [ x, ground(x, z), z ]), ground, { radius: SMOOTH });
+			strips.push({ ...stripGeometry(seq, out, { dam: di, kind: KIND.OUTFLOW, joins: true, weight: weightOf(b) }), calm: true, kind: KIND.OUTFLOW, dam: di, centre: seq, shape: () => 0.47, sample: drawn });
+		}
 		const inSeq = inSeqs[di];
 		if (inSeq.length > 6) {
 			const st = stripGeometry(inSeq, out, { dam: di, kind: KIND.INFLOW, weight: weightOf(b) });

@@ -65,34 +65,70 @@ The original 2016 page is kept, unchanged apart from data paths, in [`legacy/`](
 - Bugs fixed from 2016: swapped width/height that clipped the map, random stream shapes that changed on every
   redraw, Clear Lake listed twice, one link row with the wrong station name, and the date label showing an array.
 
-### Surveyed land round Shasta and Folsom (a trial)
+### Surveyed land round seven dams
 
-Opening Shasta or Folsom in 3D swaps the state map for the real country round that dam: surveyed hills, the real lake
-outline, the dam in its valley and the river below it, all at **one true scale, with no vertical exaggeration**. Zoom
-out and the state map comes back. The other lakes keep the state map's drawing. The land files load only when one of the
-two dams is opened (about 0.45 MB for Shasta, 0.3 MB for Folsom). If they fail to load, the state map's own lake stays.
+Opening Shasta, Folsom, Oroville, Trinity, New Melones, Don Pedro or Berryessa (Monticello Dam) in 3D swaps the state map
+for the real country round that dam: surveyed hills, the real lake, the dam in its valley and the river below it, all at
+**one true scale, with no vertical exaggeration**. Zoom out and the state map comes back. The other lakes keep the state
+map's drawing. The files load only when the dam is opened (0.3 to 0.6 MB each). If they fail to load, the state map's own
+lake stays.
 
-- **Heights**: U.S. Geological Survey, 3D Elevation Program (3DEP), public domain, about 23-30 m between points at Shasta
-  and 14-18 m at Folsom. Between the points the ground gets small made-up lumps (a few metres).
-- **Lake outlines and islands**: USGS National Hydrography Dataset, public domain. The river's course is read off the heights.
-- **The lake bottoms are estimated.** A height survey shows the water surface, not the bed: nothing is measured below
-  311.6 m at Shasta or 121.0 m at Folsom (the water levels on the survey days). Below that the bed's shape is carried on from
-  the slope of the shores, and its depth is set so that the lake covers about the area CDEC's readings imply. The estimated Shasta basin holds about 11% less than the real one, partly
-  because the ends of some arms lie outside the square; Folsom's agrees within about 2%.
+- **Heights**: U.S. Geological Survey, 3D Elevation Program (3DEP), public domain, 10 to 90 m between points. Between the
+  points the ground gets small made-up lumps (a few metres).
+- **Lake outlines and islands**: USGS National Hydrography Dataset, public domain. For Oroville and New Melones its outline
+  is much smaller than the full lake, so there the edge is the full lake's level traced on the surveyed heights.
+- **The lake bottoms are estimated.** A height survey shows the water surface, not the bed. Below the water level of the
+  survey day the bed's shape is carried on from the slope of the shores, and its depth is set so that the lake covers about
+  the area CDEC's readings imply. The full lakes drawn hold 2 to 11% less than the real ones.
+
+  | Lake | Nothing measured below | Full lake here | Volume here / stored when full (km3) |
+  |---|---|---|---|
+  | Shasta | 311.6 m | 116.3 km2 | about 11% less |
+  | Folsom | 121.0 m | 44.6 km2 | about 2% off |
+  | Oroville | 205.2 m | 63.1 km2 | 4.06 / 4.36 |
+  | Trinity | 714.0 m | 64.1 km2 | 2.78 / 3.02 |
+  | New Melones | 281.2 m | 49.6 km2 | 2.81 / 2.97 |
+  | Don Pedro | 234.8 m | 45.3 km2 | 2.26 / 2.50 |
+  | Berryessa | 131.1 m | 74.0 km2 | 1.83 / 1.91 |
+
 - **Water level**: the month's storage is turned into a level with CDEC's own pairs of level (sensor 6) and storage
-  (sensor 15), 2011-2026 (`tools/land/level-storage.json`). So a dry month shows the real width of bare shore, as far as
-  the bed is measured.
-- **Made by hand or by rule**: the dam is this page's model at its true size. The survey shows the dam as a bank of earth,
-  so that bank is cut away and the valley under it is a guess. River width is fixed, because Keswick and Nimbus dams
-  downstream hold it nearly level. Woods follow slope, height, side of the hill, gullies and distance from water. They are
-  not a map of real trees. Towns, roads and the wing dams' stonework are not drawn.
+  (sensor 15), 2011-2026 (`tools/land/level-storage.json`).
+- **Dams**: this page's models at true size. Oroville has its gated spillway and the emergency spillway's weir
+  ([DWR](https://cwc.ca.gov/-/media/CWC-Website/Files/Documents/2023/09_September/September2023_Items_7_8_Attach_1_OrovilleHandout.pdf)),
+  Don Pedro its ogee weir ([Federal Register 2017-22533](https://www.govinfo.gov/content/pkg/FR-2017-10-18/html/2017-22533.htm)),
+  Monticello its thin arch and round "morning glory" intake ([USBR](https://www.usbr.gov/projects/index.php?id=186)).
+  Trinity is earthfill ([USBR](https://www.usbr.gov/mp/ncao/trinity-river.html)); the place of its round intake is
+  approximate. New Melones is an embankment ([USBR](https://www.usbr.gov/projects/index.php?id=569)); its spillway channel lies
+  about 1.5 miles away and is not drawn. The survey shows each embankment as a hill: that is cut away and the valley under
+  it is a guess. River width is fixed.
+- **Woods** follow slope, height, side of the hill, gullies and distance from water. They are not a map of real trees.
+- **Roads, bridges and towns** (`js/three/siteTowns.js`): the road lines are the U.S. Census Bureau's TIGER lines, public
+  domain. **The houses are not real single houses.** Each 2020 census block gets marks along its own streets, as many as it
+  has housing units, thinned where a town has more than 15,000. Bridge shapes are simple and made by rule.
 - **Trees** (`js/three/siteTrees.js`): ponderosa-type pine, grey pine, oak and brush, all made in code for this page. Near
   the camera they are models. Further off each is a picture of its own model from the side, from half above or from above.
 - **Skyline** beyond the surveyed square: the same NOAA ETOPO1 heights as the state map, also at true scale.
 
-Code: `js/three/site.js` (the scene), `js/three/siteLand.js` (heights and the dam's valley), `js/three/siteTrees.js`.
-Rebuild the files with `python3 tools/land/build_land.py [folder with the USGS downloads]` (needs numpy and Pillow). It
-places the data by the position tags inside the GeoTIFFs, because the USGS service returns a wider box than the one asked for.
+**Then and now**: on one of these dams the Compare button draws one line across the same view, September 2014 left and
+April 2017 right. Both months can be changed; months without a reading are not offered. Arrow keys, Home and End move the
+line. Escape or "Close then and now" leaves.
+
+Code: `js/three/site.js` (the scene), `js/three/siteLand.js` (heights and the dam's valley), `js/three/siteTowns.js`,
+`js/three/siteTrees.js`. Rebuild the files with `python3 tools/land/build_land.py [folder with the USGS downloads]`, then
+`sh tools/land/get_tiger.sh <folder>` and `python3 tools/land/build_towns.py <folder>` (needs numpy and Pillow).
+
+### Homes, and where the water comes from
+
+- The card's homes line uses "One acre-foot of water is enough to serve two families of four for a year"
+  ([California DWR](https://cww.water.ca.gov/yearly-summary)), rounded to simple numbers. Other state pages say one to two
+  homes. The shares (farms 42%, rivers and nature 47%, cities 11%) are [DWR's statewide averages](https://cww.water.ca.gov/water-use).
+- "Water comes from" (`js/waterFrom.js`, sources in its comments): the river each dam stands on as the National Inventory of
+  Dams names it, and the State Water Project, Bureau of Reclamation and Metropolitan Water District for lakes filled by
+  aqueduct or tunnel. Clear Lake, Bucks Lake and Courtright have no line, because no source was clear.
+- The dashed line from Pyramid Lake to Castaic Lake is the Angeles Tunnel, 7.2 miles underground
+  ([Federal Register 2020-02809](https://www.govinfo.gov/content/pkg/FR-2020-02-12/html/2020-02809.htm)). Its path here is
+  approximate. Rivers above the lakes on the state map are found from the relief, not surveyed; Perris and Diamond Valley
+  have none, because pipes fill them.
 
 ### River bed photos
 

@@ -229,6 +229,7 @@
 
 .compare-split.on-land .compare-exit {
 	position: absolute;
+	z-index: 1;
 	bottom: 76px;
 	left: var(--split);
 	display: block;

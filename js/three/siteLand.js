@@ -162,7 +162,8 @@ export async function createLand(land, b, quality) {
 	const bank = spec.bank ?? -1;
 	const pad = { d0: run + 0.06, d1: run + 1.15, w: 0.46, side: bank, y: riverY + 0.2 };
 	// (clear of the river where it bends toward the powerhouse's bank)
-	pad.v = (d) => bank * (Math.max(bank * midAt(d), bank * midAt(d + 0.3), bank * midAt(d + 0.6)) + floorHalf + 0.14 + pad.w / 2);
+	pad.v = (d) => bank * (Math.max(bank * midAt(d), bank * midAt(d + 0.3), bank * midAt(d + 0.6)) + floorHalf + 0.14 + pad.w / 2 + pad.off);
+	pad.off = 0;
 
 	// The spillway's concrete line where the survey shows one, from its gates down: [u, v, height of its floor].
 	let spill = null;
@@ -222,6 +223,9 @@ export async function createLand(land, b, quality) {
 		}
 		return [ best, y ];
 	}
+
+	// The powerhouse stands on the bank, however the river bends beside it.
+	for (; pad.off < 1.5; pad.off += 0.05) if ([ 0, 0.5, 1 ].every((k) => river(...toWorld(-pad.d0 - k * (pad.d1 - pad.d0), pad.v(pad.d0 + k * (pad.d1 - pad.d0))))[0] > 0.83)) break;
 
 	// The survey shows the dam itself as a bank across the valley. Here that bank is cut down to the
 	// valley's own shape, for the dam's model to stand in, and the river keeps an open bed.

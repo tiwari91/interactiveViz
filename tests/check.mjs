@@ -1997,6 +1997,11 @@ async function main() {
 		check("Fly-to brings the camera close", (await debug3d(page, "c.pose().dist")) < 120, `${(await debug3d(page, "c.pose().dist")).toFixed(0)} units`);
 		await shot(page, "3d-oroville-wet.png", ".stage");
 
+		// (Oroville opens on its own surveyed land; the state map's rivers are read back on the state map.)
+		await setState(page, { selected: null });
+		await page.locator("#reset-view").click();
+		await page.waitForFunction(() => !window.droughtViz.views["3d"].debug().site(), null, { timeout: 30000 });
+		await waitStill(page);
 		// Every dam visibly releases water; the spillway cascade only runs above ~90% full.
 		for (const month of [ "2014-09", "2017-04" ]) {
 			await setState(page, { dateIndex: await monthIndex(page, month) });
@@ -2292,14 +2297,15 @@ async function main() {
 					checked++;
 					const at = d.months[m] + " " + g.id;
 					if (!g.hasOut || g.damGap > 1.0) bad.dam.push(at + " " + g.damGap?.toFixed(2));
-					if (!g.hasIn || g.waterGap > 0.3) bad.water.push(at + " " + g.waterGap?.toFixed(2));
+					// (pipes fill Perris and Diamond Valley: no river is drawn above them, js/waterFrom.js)
+					if ([ "PRR", "DMV" ].includes(g.id) ? g.hasIn : !g.hasIn || g.waterGap > 0.3) bad.water.push(at + " " + g.waterGap?.toFixed(2));
 					if (g.lineGap > 2.5) bad.line.push(at + " " + g.lineGap.toFixed(2));
 				}
 			}
 			return { checked, bad };
 		})()`);
 		check("Every outflow starts at its dam (drought, wet, lows)", riverGaps.checked > 100 && riverGaps.bad.dam.length === 0, `${riverGaps.checked} lake-months${riverGaps.bad.dam.length ? `; ${riverGaps.bad.dam.slice(0, 6).join(", ")}` : ""}`);
-		check("Every inflow reaches the current water (drought, wet, lows)", riverGaps.bad.water.length === 0, riverGaps.bad.water.slice(0, 6).join(", ") || "none short");
+		check("Every inflow reaches the current water (drought, wet, lows); lakes filled by pipe have none", riverGaps.bad.water.length === 0, riverGaps.bad.water.slice(0, 6).join(", ") || "none short");
 		check("No gaps inside any river line", riverGaps.bad.line.length === 0, riverGaps.bad.line.slice(0, 6).join(", ") || "none");
 		// Each dam's outflow ribbon is drawn starting at the foot of the dam's downstream face, as
 		// rendered: at the state view (with the far-view lift on big rivers) and close in, after the

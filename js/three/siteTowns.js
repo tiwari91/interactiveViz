@@ -312,11 +312,11 @@ export function createTowns(THREE, land, plan, { quality, taken, pondAt }) {
 	// Lit windows and street lamps after dark, as points of light.
 	const lamps = [];
 	plan.houses.forEach((h, i) => {
-		if (i % (high ? 2 : 4) === 0) lamps.push(h.x, h.y + 4 * UP, h.z);
+		if (i % (high ? 2 : 4) === 0) lamps.push(h.x, h.y + 9 * UP, h.z);
 	});
 	const lampGeom = new THREE.BufferGeometry();
 	lampGeom.setAttribute("position", new THREE.Float32BufferAttribute(lamps, 3));
-	const lights = new THREE.Points(lampGeom, new THREE.PointsMaterial({ color: 0xffc98a, size: 0.09, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+	const lights = new THREE.Points(lampGeom, new THREE.PointsMaterial({ color: 0xffc98a, size: 0.09, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }));
 	lights.visible = false;
 	group.add(lights);
 

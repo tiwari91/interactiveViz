@@ -1174,6 +1174,39 @@ async function splitChecks(page, ready, debug) {
 	check("Then and now: a month without a reading is not offered; the nearest month that has one opens", missing.right !== "2017-04" && /2017-0[2-6]/.test(missing.right) && option[0] && /no reading/.test(option[1]), `${missing.right}; "${option[1]}"`);
 	await page.evaluate(() => { const [ i, v ] = window.__kept; window.droughtViz.data.byId.get("NML").series[i] = v; });
 	await page.keyboard.press("Escape");
+	await page.waitForTimeout(400);
+	// Wherever the line stands, the lake's own dot and name, in either month, lie on no month box.
+	const over = [];
+	let shown = 0;
+	const named = [];
+	for (const id of [ "SHA", "FOL", "ORO", "CLE", "NML", "DNP", "BER" ]) {
+		await setState(page, { selected: id, dateIndex: await monthIndex(page, "2017-04") });
+		await ready(page, id);
+		await page.waitForTimeout(1500);
+		await btn.click();
+		await page.waitForTimeout(800);
+		await page.locator(".compare-handle").focus();
+		let seen = 0;
+		for (const [ at, key, n ] of [ [ "opens", "", 0 ], [ "middle", "ArrowRight", 4 ], [ "left", "Home", 1 ], [ "two thirds", "ArrowRight", 7 ], [ "right", "ArrowRight", 3 ], [ "end", "End", 1 ] ]) {
+			for (let i = 0; i < n; i++) await page.keyboard.press(key);
+			await page.waitForTimeout(900);
+			const got = await page.evaluate((id) => {
+				const name = window.droughtViz.data.byId.get(id).name.split(" ")[0];
+				const tags = [ ...document.querySelectorAll(".compare-tag") ].map((e) => e.getBoundingClientRect());
+				const own = [ ...document.querySelectorAll(".labels-3d .lbl") ].filter((e) => e.offsetParent && e.textContent.trim().startsWith(name));
+				const parts = own.flatMap((e) => [ e.querySelector(".lbl-dot"), e.querySelector(".lbl-text") ]).filter((e) => e.offsetWidth && getComputedStyle(e).visibility !== "hidden" && !e.classList.contains("far")).map((e) => e.getBoundingClientRect());
+				return { n: own.length, bad: parts.filter((r) => tags.some((t) => r.left < t.right && r.right > t.left && r.top < t.bottom && r.bottom > t.top)).length };
+			}, id);
+			shown += got.n;
+			seen += got.n;
+			if (got.bad) over.push(`${id} ${at}`);
+		}
+		if (seen >= 4) named.push(id);
+		await page.keyboard.press("Escape");
+		await page.waitForTimeout(400);
+	}
+	check("Then and now: the lake's dot and name lie on no month box, all seven dams, both months, six places of the line", over.length === 0 && named.length === 7, `${shown} dots looked at${over.length ? `; over a box: ${over.join(", ")}` : ""}${named.length < 7 ? `; often without a dot: all but ${named.join(", ")}` : ""}`);
+	await page.keyboard.press("Escape");
 	await page.waitForTimeout(300);
 }
 

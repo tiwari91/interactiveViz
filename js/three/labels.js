@@ -39,12 +39,16 @@ export function createLabels(THREE, container, basins, maxCap) {
 	let movedAt = -Infinity;
 	// Where each lake's label goes, when not at the lake as the state map draws it (site.js).
 	let placeOf = null;
+	// More places on the same lake, nearest first, for when a button or a month box lies over the usual one.
+	let morePlacesOf = () => [];
 	let rested = false;
 
 	return {
 		layer,
-		setPlaces(fn) {
+		setPlaces(fn, more = () => []) {
 			placeOf = fn;
+			morePlacesOf = more;
+			for (const it of items) it.spare = null;
 		},
 		setValues(dateIndex) {
 			for (const it of items) {
@@ -86,26 +90,27 @@ export function createLabels(THREE, container, basins, maxCap) {
 			const near = target ? cam.distanceTo(target) : Infinity;
 			const reach = near < 400 ? near * 4 + 80 : Infinity;
 			const shown = [];
+			// Hidden behind a ridge: the ground rises above the sight line somewhere along it.
+			const behind = (p) => groundAt && [ 0.2, 0.4, 0.6, 0.8 ].some((f) => groundAt(cam.x + (p.x - cam.x) * f, cam.z + (p.z - cam.z) * f) > cam.y + (p.y - cam.y) * f + 0.5);
+			const onScreen = (p) => {
+				p.project(camera);
+				return [ (p.x + 1) / 2 * width, (1 - p.y) / 2 * height ];
+			};
+			const spotAt = (x, y) => [ x - 6, y - 6, x + 6, y + 6 ];
+			const sidesAt = (it, x, y) => [ [ x - 6, y - 10, x + it.w, y + 10 ], [ x - it.w, y - 10, x + 6, y + 10 ] ];
+			// The dot and, on one side of it, the name lie inside this half and under nothing.
+			const clear = (it, x, y) => {
+				const open = (b) => inside(b, bounds) && !avoid.some((a) => hit(b, a));
+				return open(spotAt(x, y)) && (off || sidesAt(it, x, y).some(open));
+			};
 			for (const it of items) {
 				if (placeOf) v.set(...placeOf(it.b));
 				else v.set(it.b.cx, it.b.P * yScale + 2.2 * Math.max(0.5, yScale), it.b.cz);
 				const dist = v.distanceTo(cam);
 				const isActive = it.b.r.id === active;
 				let hide = !isActive && dist > reach;
-				// Hidden behind a ridge: the ground rises above the sight line somewhere along it.
-				if (!hide && !isActive && groundAt) {
-					for (const f of [ 0.2, 0.4, 0.6, 0.8 ]) {
-						const x = cam.x + (v.x - cam.x) * f;
-						const z = cam.z + (v.z - cam.z) * f;
-						if (groundAt(x, z) > cam.y + (v.y - cam.y) * f + 0.5) {
-							hide = true;
-							break;
-						}
-					}
-				}
-				v.project(camera);
-				const x = (v.x + 1) / 2 * width;
-				const y = (1 - v.y) / 2 * height;
+				if (!hide && !isActive) hide = behind(v);
+				let [ x, y ] = onScreen(v);
 				if (hide || v.z > 1 || Math.abs(v.x) > 1.1 || Math.abs(v.y) > 1.1 || (clip && (x < clip[0] || x > clip[1] || y < clip[2] || y > clip[3]))) {
 					it.el.style.display = "none";
 					it.on = false;
@@ -120,6 +125,27 @@ export function createLabels(THREE, container, basins, maxCap) {
 					it.w = it.text.offsetWidth + 16;
 					it.pct.textContent = pct;
 				}
+				// Something lies over this place: move along the lake to the nearest place that is free. In the
+				// compare split a lake with no free place shows no dot, so nothing ever lies on a month box.
+				const more = clear(it, x, y) ? [] : morePlacesOf(it.b);
+				if (more.length) {
+					const at = (p) => {
+						v.set(...p);
+						if (behind(v)) return null;
+						const q = onScreen(v);
+						return v.z < 1 && clear(it, ...q) ? q : null;
+					};
+					let to = it.spare && at(it.spare);
+					if (!to) {
+						it.spare = more.find((p) => (to = at(p))) ?? null;
+					}
+					if (to) [ x, y ] = to;
+					else if (clip) {
+						it.el.style.display = "none";
+						it.on = false;
+						continue;
+					}
+				}
 				it.active = isActive;
 				it.dist = dist;
 				it.x = x;
@@ -128,8 +154,8 @@ export function createLabels(THREE, container, basins, maxCap) {
 				// Flood-control basins (empty by design) are named only well within range, so the
 				// state view spends its room on storage reservoirs; they keep their striped dot.
 				it.named = !off && it.fade >= (it.b.r.floodControl ? 1 : it.on ? KEEP_AT : SHOW_AT);
-				it.sides = [ [ x - 6, y - 10, x + it.w, y + 10 ], [ x - it.w, y - 10, x + 6, y + 10 ] ];
-				it.spot = [ x - 6, y - 6, x + 6, y + 6 ];
+				it.sides = sidesAt(it, x, y);
+				it.spot = spotAt(x, y);
 				shown.push(it);
 			}
 			// The side (0 right, 1 left) a name can take beside what is placed already, or -1. It keeps the

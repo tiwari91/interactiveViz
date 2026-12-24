@@ -565,6 +565,25 @@ export function createView3D(container, data, store, tooltip, audio) {
 			const [ ox, oz ] = s.damPoint;
 			return [ ox + (b.damPoint[0] - ox) * RATIO, s.P * vScale + 2, oz + (b.damPoint[1] - oz) * RATIO ];
 		};
+		// Other places on the opened lake for its name, nearest first (labels.js): over water when full, clear of the dam.
+		let spareFor = null;
+		let spares = [];
+		const sitePlaces = (b) => {
+			if (b.r.id !== site.id) return [];
+			if (spareFor !== site) {
+				spareFor = site;
+				spares = [];
+				for (let u = 1.5; u <= 24; u += 0.75) {
+					for (let v = -12; v <= 12; v += 0.75) {
+						const [ x, z ] = site.basin.toWorld(u, v);
+						const open = [ [ 0, 0 ], [ 0.4, 0 ], [ -0.4, 0 ], [ 0, 0.4 ], [ 0, -0.4 ] ].every(([ dx, dz ]) => site.land.inLake(x + dx, z + dz));
+						if (open) spares.push({ far: Math.hypot(u - 4.5, v), at: [ x, site.basin.P * vScale + 1, z ] });
+					}
+				}
+				spares = spares.sort((p, q) => p.far - q.far).map((p) => p.at);
+			}
+			return spares;
+		};
 		const siteMonth = (state, snap) => {
 			const i = siteRow();
 			return {
@@ -617,8 +636,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 			s.group.visible = true;
 			siteAir();
 			s.setClouds(clouds);
-			labels.setPlaces(sitePlace);
-			labelsLeft?.setPlaces(sitePlace);
+			labels.setPlaces(sitePlace, sitePlaces);
+			labelsLeft?.setPlaces(sitePlace, sitePlaces);
 			tooltip.hide();
 			lastZoom = 0;
 			syncControls();
@@ -1375,7 +1394,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			if (ui.comparing) {
 				if (!labelsLeft) {
 					labelsLeft = createLabels(THREE, container, basins, maxCap);
-					labelsLeft.setPlaces(site ? sitePlace : null);
+					labelsLeft.setPlaces(site ? sitePlace : null, site ? sitePlaces : undefined);
 				}
 				if (leftIndex !== ui.compareIndex) {
 					leftIndex = ui.compareIndex;

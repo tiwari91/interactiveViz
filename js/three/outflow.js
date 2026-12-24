@@ -3,6 +3,7 @@
 // water down spillway chutes when a lake is above ~90% full, mist at the base,
 // and small warm lights on the dam at night. Width, speed, foam and mist follow
 // the same release value that drives the dam's sound (release.js).
+import { riverShare } from "../waterFrom.js";
 import { createRouter, stripGeometry, placeStrip, smoothCourse, KIND, ACROSS, CLIMB } from "./outflowPaths.js";
 import { stemLines, STEM_DAM, STEM_REACH } from "./mainRivers.js";
 import { BANK, riverMaterial, widthFor } from "./riverShader.js";
@@ -772,7 +773,9 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 	// Inflow of each lake: traced from its upstream shore up the valley floor (lowest ground that
 	// never drops going upstream, so the river never climbs going down), then carried from the shore
 	// across the lake bed toward the dam, so it meets the water at any level.
-	const inSeqs = given ? [ [] ] : list.map((b) => smoothCourse(router.drape(intoBed(upValley(b, b.Lu * 1.6 + 12), b)), ground, { radius: SMOOTH, climb: CLIMB * 0.97 }));
+	// (none above a lake that pipes fill, see js/waterFrom.js)
+	const inSeqs = given ? [ [] ] : list.map((b) => (riverShare(b.r.id) === 0 ? [] : smoothCourse(router.drape(intoBed(upValley(b, b.Lu * 1.6 + 12), b)), ground, { radius: SMOOTH, climb: CLIMB * 0.97 })));
+	const fed = new Set(); // lakes whose inflow is the river of the dam above
 	// A lake fed by the river of the dam just above it (Camanche by Pardee) has that river for its
 	// inflow: a second one would have to come round the end of that dam.
 	inSeqs.forEach((seq, i) => {
@@ -782,6 +785,7 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 			return list[i].sOf(...list[i].toLocal(end[0], end[2])) < 1.6;
 		});
 		if (above < 0) return;
+		fed.add(i);
 		// (it carries on down the bare bed to the water, however low that is)
 		const from = outSeq[above].slice(-4).map((p) => [ p[0], p[2] ]);
 		seq.length = 0;
@@ -974,8 +978,11 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		}
 		const inSeq = inSeqs[di];
 		if (inSeq.length > 6) {
-			const st = stripGeometry(inSeq, out, { dam: di, kind: KIND.INFLOW, weight: weightOf(b) });
-			const shape = (i) => sc * (0.6 + 0.4 * (i / inSeq.length));
+			const st = stripGeometry(inSeq, out, { dam: di, kind: KIND.INFLOW, weight: weightOf(b), joins: fed.has(di) });
+			// It starts as a thread and grows down the valley, so it has no end that stands out on a hillside.
+			const share = riverShare(b.r.id);
+			const young = Math.min(16, st.length * 0.55);
+			const shape = (i, d) => sc * share * (0.6 + 0.4 * (i / inSeq.length)) * (fed.has(di) ? 1 : 0.1 + 0.9 * smooth(0, young, d));
 			strips.push({ ...st, kind: KIND.INFLOW, dam: di, centre: inSeq, shape, sample: drawn });
 		}
 
@@ -1349,6 +1356,8 @@ export function createOutflow(THREE, basins, dams, world, shared, quality, { tex
 		// Each dam's outflow centreline (for the flow pulses).
 		centreOf: (di) => outSeq[di],
 		outflowLines: () => strips.filter((st) => st.kind === KIND.OUTFLOW).map((st) => ({ dam: st.dam, pts: st.centre })),
+		// For tests: how wide each inflow is drawn at its upper end and at its widest, and whether another dam feeds it.
+		inflowWidths: () => strips.filter((st) => st.kind === KIND.INFLOW).map((st) => ({ id: list[st.dam].r.id, start: st.halves[0], widest: Math.max(...st.halves), fed: fed.has(st.dam) })),
 		inflowLines: () => strips.filter((st) => st.kind === KIND.INFLOW).map((st) => ({ dam: st.dam, pts: st.centre })),
 		stemPoints: () => strips.filter((st) => st.kind === KIND.MAIN).flatMap((st) => st.centre.map((p) => [ p[0], p[2] ])),
 		links: () => strips.filter((st) => st.kind !== KIND.CHUTE && st.kind !== KIND.MAIN).map((st) => {

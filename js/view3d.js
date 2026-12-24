@@ -15,6 +15,7 @@ import { createRiparian } from "./three/riparian.js";
 import { createWildlife } from "./three/wildlife.js";
 import { loadShoreModels } from "./three/shoreModels.js";
 import { createMainRivers } from "./three/mainRivers.js";
+import { createTunnel } from "./three/tunnel.js";
 import { createSky, applyPreset, createWeather } from "./three/sky.js";
 import { createLabels } from "./three/labels.js";
 import { createSnapshots } from "./three/snapshot.js";
@@ -158,6 +159,7 @@ export function createView3D(container, data, store, tooltip, audio) {
 			return Math.min(1, Math.max(0, a - z) / 70);
 		});
 		const mainRivers = createMainRivers(THREE, world, outflow.router, shared, basins);
+		const tunnel = createTunnel(THREE, container, mainRivers.tunnels["Angeles Tunnel"], () => vScale);
 		const riparian = createRiparian(THREE, outflow, outflow.router, basins, world, ui.quality, terrain.patchHeight, terrain.photo);
 		// Waterbirds, vultures, deer and cattle round each dam, for close views (High quality only).
 		// Polyfork shore props (boat ramps, pump houses, windmills) join it when they load; without
@@ -197,12 +199,12 @@ export function createView3D(container, data, store, tooltip, audio) {
 		// Riparian trees hide themselves by camera height, so the Layers toggle uses a wrapper.
 		const forest = new THREE.Group();
 		forest.add(riparian.group);
-		land.add(terrain.group, snow.mesh, melt.points, ocean.mesh, lakes.mesh, dams.mesh, dams.foam.mesh, links.group, outflow.group, forest, mainRivers.mesh, wildlife.group);
+		land.add(terrain.group, snow.mesh, melt.points, ocean.mesh, lakes.mesh, dams.mesh, dams.foam.mesh, links.group, outflow.group, forest, mainRivers.mesh, tunnel.group, wildlife.group);
 		// Layers panel: each name switches real scene objects (or the DOM label layer).
 		const layerObjs = {
 			terrain: [ terrain.group ],
 			reservoirs: [ lakes.mesh ],
-			rivers: [ outflow.group, mainRivers.mesh ],
+			rivers: [ outflow.group, mainRivers.mesh, tunnel.group ],
 			forest: [ forest, wildlife.wild ],
 			dams: [ dams.mesh, dams.foam.mesh ],
 			snow: [ snow.mesh ],
@@ -1322,7 +1324,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 			// (on the real land nothing lies where the state map's marks would be drawn)
 			drought.update(dt, now, sc.camera, site ? [ -9, -9, -9, -9 ] : own);
 			const recordTag = placeRecord(own);
-			const tags = [ ...drought.tags(), ...(recordTag ? [ recordTag ] : []) ];
+			const tunnelTag = tunnel.tag(sc.camera, own, Boolean(site) || !mainRivers.mesh.visible || container.classList.contains("labels-off"));
+			const tags = [ ...drought.tags(), ...[ recordTag, tunnelTag ].filter(Boolean) ];
 			if (halves) {
 				// WebGL scissor boxes count y up from the bottom.
 				const scissor = ([ x0, x1, y0, y1 ]) => sc.renderer.setScissor(x0, h - y1, x1 - x0, y1 - y0);
@@ -1909,7 +1912,8 @@ export function createView3D(container, data, store, tooltip, audio) {
 			},
 			anisotropy: () => terrain.detail.anisotropy,
 			mainRivers: () => mainRivers.names,
-			waterways: () => ({ delta: mainRivers.delta, canals: mainRivers.canals, ends: mainRivers.ends }),
+			inflowWidths: () => outflow.inflowWidths(),
+			waterways: () => ({ delta: mainRivers.delta, canals: mainRivers.canals, ends: mainRivers.ends, tunnels: mainRivers.tunnels }),
 			project: (ll) => world.project(ll),
 			unproject: (x, z) => world.unproject(x, z),
 			surface: (x, z) => outflow.router.surface(x, z),

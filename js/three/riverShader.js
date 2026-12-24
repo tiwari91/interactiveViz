@@ -353,7 +353,7 @@ const FRAG = `
 		// The river that joins another gives way to the bigger one's current.
 		edge *= 1.0 - vJoin.z * relief * max(smoothstep(-0.02, 0.3, dOther), smoothstep(0.05, -0.05, vJoin.x));
 		edge = mix(edge, 1.0 - smoothstep(0.55, 0.8, abs(side)), far);
-		float ends = kind < 0.5 ? (vEnds.x > 1500.0 ? smoothstep(2000.0, 2001.0, vEnds.x) : smoothstep(0.0, 12.0, vEnds.x)) : kind < 1.5 ? smoothstep(0.0, 5.0, gAlong) : kind > 2.5 ? smoothstep(0.0, vEnds.y < -2.0 ? 2.4 : 0.6, gAlong) : smoothstep(0.0, 0.5, vEnds.x);
+		float ends = kind < 0.5 ? (vEnds.x > 1500.0 ? smoothstep(2000.0, 2001.0, vEnds.x) : smoothstep(0.0, 12.0, vEnds.x)) : kind < 1.5 ? smoothstep(0.0, uReal > 0.5 || vEnds.x > 500.0 ? 5.0 : min(14.0, 0.5 * (vEnds.x + gAlong)), gAlong) : kind > 2.5 ? smoothstep(0.0, vEnds.y < -2.0 ? 2.4 : 0.6, gAlong) : smoothstep(0.0, 0.5, vEnds.x);
 		float chuteA = max(clamp(rel * 1.5, 0.0, 1.0), runOut * 0.9 * smoothstep(0.0, 0.4, vEnds.y));
 		float a = edge * ends * mainFade * inLake * mix(1.0, chuteA, chute);
 		if (a < 0.004) discard;

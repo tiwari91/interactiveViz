@@ -3,12 +3,13 @@ import { pctAt, ofAvgAt } from "./data.js";
 import { markColor, fmtAF, fmtPct, fmtMonth } from "./scales.js";
 import { DAM_TYPES, damTypeOf } from "./three/damTypes.js";
 import { reservoirNotes } from "./tooltip.js";
+import { waterFrom } from "./waterFrom.js";
 import { createDamScene } from "./damScene.js";
 import { exportReservoirCSV } from "./research.js";
 
 const d3 = window.d3;
 // The dams that 3D shows on surveyed land, and the level (metres) below which the lake bottom is estimated.
-const landNote = (m) => `In 3D: land and lake outline from the U.S. Geological Survey (3DEP, NHD), at true scale with no vertical exaggeration. The lake bottom below ${m} m is estimated; trees are placed by rule.`;
+const landNote = (m) => `In 3D: land and lake outline from the U.S. Geological Survey (3DEP, NHD), at true scale with no vertical exaggeration. The lake bottom below ${m} m is estimated; trees are placed by rule. Roads from the U.S. Census Bureau; the houses show how built-up each block is, they are not real single houses.`;
 const LAND_NOTE = { SHA: landNote(312), FOL: landNote(121), ORO: landNote(205), CLE: landNote(714), NML: landNote(281), DNP: landNote(235), BER: landNote(131) };
 
 // What the stored water would mean for homes. The California Department of Water Resources (California Water
@@ -23,7 +24,7 @@ export function homesText(af) {
 	const n = ROUND.reduce((a, b) => (Math.abs(b * ten - homes) < Math.abs(a * ten - homes) ? b : a)) * ten;
 	return n >= 1e6 ? `${+(n / 1e6).toFixed(1)} million` : d3.format(",.0f")(n);
 }
-const HOMES_SOURCE = `Two families of four per acre-foot (<a href="https://cww.water.ca.gov/yearly-summary" target="_blank" rel="noopener">California DWR</a>). In fact it is shared: statewide about 42% goes to farms, 47% to rivers and the environment, 11% to cities (<a href="https://cww.water.ca.gov/water-use" target="_blank" rel="noopener">DWR</a>).`;
+const HOMES_SOURCE = `Two families of four per acre-foot (<a href="https://cww.water.ca.gov/yearly-summary" target="_blank" rel="noopener">California DWR</a>). In fact it is shared: statewide farms use about 42%, rivers and nature 47%, cities 11% (<a href="https://cww.water.ca.gov/water-use" target="_blank" rel="noopener">DWR</a>).`;
 
 export function createDetailCard(stage, data, store, sound) {
 	const el = document.createElement("section");
@@ -39,6 +40,7 @@ export function createDetailCard(stage, data, store, sound) {
 		<h3 class="detail-title"></h3>
 		<svg class="detail-dam" role="img"></svg>
 		<dl class="detail-grid"></dl>
+		<p class="detail-from"></p>
 		<div class="detail-homes"><p class="js-homes"></p><p class="detail-homes-source"></p></div>
 		<svg class="detail-spark" role="slider" tabindex="0" aria-label="Storage history; click or drag to jump to any month"></svg>
 		<div class="detail-sound">
@@ -132,6 +134,9 @@ export function createDetailCard(stage, data, store, sound) {
 			<div><dt>Capacity</dt><dd class="num">${fmtAF(r.capacity)}</dd></div>
 			<div><dt>Built</dt><dd class="num">${r.yearBuilt}</dd></div>
 			${ofAvgAt(data, r, dateIndex) === null ? "" : `<div><dt>Of ${d3.timeFormat("%b")(data.dates[dateIndex])} avg</dt><dd class="num js-ofavg">${fmtPct(ofAvgAt(data, r, dateIndex))}</dd></div>`}`;
+		const from = waterFrom(r.id);
+		el.querySelector(".detail-from").hidden = !from;
+		el.querySelector(".detail-from").textContent = from ? `Water comes from ${from}.` : "";
 		const homes = storage === null ? null : homesText(storage);
 		el.querySelector(".detail-homes").hidden = !homes;
 		if (homes) el.querySelector(".js-homes").textContent = `Enough for about ${homes} homes for a year, if all of it went to homes.`;
